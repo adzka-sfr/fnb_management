@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsOptional, IsString, Length, Max, Min, ValidateNested } from 'class-validator';
 import { OrdersService } from './orders.service';
@@ -41,6 +41,21 @@ export class OrdersController {
   @Get() @Menu('orders')
   list(@CurrentUser() u: AuthUser, @Query('date') date?: string, @Query('status') status?: string) {
     return this.orders.list(u, date, status);
+  }
+
+  @Get('kitchen') @Menu('kitchen')
+  kitchen(@CurrentUser() u: AuthUser) {
+    return this.orders.kitchen(u);
+  }
+
+  @Post(':id/kitchen-done') @HttpCode(200) @Menu('kitchen')
+  kitchenDone(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.orders.kitchenDone(u, id, true);
+  }
+
+  @Post(':id/kitchen-undo') @HttpCode(200) @Menu('kitchen')
+  kitchenUndo(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.orders.kitchenDone(u, id, false);
   }
 
   @Get(':id') @Menu('orders', 'pos')

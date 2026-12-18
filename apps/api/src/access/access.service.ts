@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { NAV, NAV_INDEX, NavConfig, NavNode, normalizeNavConfig, FEATURES } from '../common/nav';
+import { NAV, NAV_INDEX, NavConfig, NavNode, normalizeNavConfig, FEATURES, DAPUR_MENUS } from '../common/nav';
 import type { AuthUser } from '../common/auth-user';
 
-export type NavRole = 'owner' | 'kasir';
+export type NavRole = 'owner' | 'kasir' | 'dapur';
 
 export interface NavItem {
   id: string;
@@ -40,6 +40,7 @@ export class AccessService {
   static roleOf(user: AuthUser): NavRole | null {
     if (user.role === 'OWNER') return 'owner';
     if (user.role === 'CASHIER') return 'kasir';
+    if (user.role === 'KITCHEN') return 'dapur';
     return null;
   }
 
@@ -53,6 +54,7 @@ export class AccessService {
     if (parent && cfg.hidden[parent.id] && !parent.lock) return false;
     if (n.ownerOnly || parent?.ownerOnly) return role === 'owner';
     if (role === 'owner') return true;
+    if (role === 'dapur') return DAPUR_MENUS.includes(id);
     if (parent && !cfg.kasirAllow[parent.id]) return false;
     return !!cfg.kasirAllow[id];
   }
@@ -78,7 +80,7 @@ export class AccessService {
 
   /** 4 menu bar bawah HP: pilihan pemilik yang boleh dibuka, sisanya diisi menu berikutnya. */
   bottom(tree: NavItem[], cfg: NavConfig): string[] {
-    const leaves = tree.flatMap((m) => (m.kids ? m.kids : [m])).map((l) => l.id).filter((id) => id !== 'theme');
+    const leaves = tree.flatMap((m) => (m.kids ? m.kids : [m])).map((l) => l.id);
     const picked = cfg.bottomPick.filter((id) => leaves.includes(id));
     for (const id of leaves) {
       if (picked.length >= 4) break;

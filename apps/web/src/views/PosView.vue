@@ -12,11 +12,14 @@ import { useCatalog } from '../stores/catalog';
 import { useCart, type CartLine } from '../stores/cart';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
+import { useNotif } from '../stores/notif';
+import { stockColor, stockState, stockText } from '../lib/stock';
 
 const catalog = useCatalog();
 const cart = useCart();
 const session = useSession();
 const toast = useToast();
+const notif = useNotif();
 
 const cat = ref('all');
 const q = ref('');
@@ -32,10 +35,10 @@ onMounted(() => catalog.load());
 
 const products = computed(() => catalog.data.products);
 const catDefs = computed(() => {
-  const fav = products.value.filter((p) => p.isFavorite);
+  const sig = products.value.filter((p) => p.isSignature);
   const top = (catalog.data.topToday ?? []).map((id) => catalog.productById.get(id)).filter((p): p is Product => !!p);
   const shortcuts = [
-    { id: 'fav', label: 'Favorit', icon: 'star', items: fav },
+    ...(sig.length ? [{ id: 'sig', label: 'Signature', icon: 'star', items: sig }] : []),
     ...(top.length ? [{ id: 'top', label: 'Terlaris hari ini', icon: 'flame', items: top }] : []),
     { id: 'all', label: 'Semua menu', icon: 'all', items: products.value },
   ];
@@ -46,6 +49,17 @@ const curCat = computed(() => catDefs.value.all.find((c) => c.id === cat.value) 
 const query = computed(() => q.value.trim().toLowerCase());
 const shown = computed(() => (query.value ? products.value.filter((p) => p.name.toLowerCase().includes(query.value)) : curCat.value.items));
 const isCur = (id: string) => !query.value && cat.value === id;
+// Pintasan (Signature, Terlaris, Semua) dan hasil pencarian dikelompokkan per jenis menu dengan label di atasnya.
+const sections = computed(() => {
+  const grouped = !!query.value || ['sig', 'top', 'all'].includes(curCat.value.id);
+  if (!grouped) return [{ id: curCat.value.id, label: '', icon: '', items: shown.value }];
+  return catalog.data.categories
+    .map((c) => ({ id: c.id, label: c.name, icon: c.icon, items: shown.value.filter((p) => p.categoryId === c.id) }))
+    .filter((g) => g.items.length);
+});
+const isOut = (p: Product) => stockState(p) === 'out';
+/** Sisa yang masih bisa dimasukkan ke keranjang (null = tidak dibatasi). */
+const remaining = (p: Product) => (p.stock === null ? null : p.stock - cart.qtyOf(p.id));
 function pickCat(id: string) {
   cat.value = id;
   q.value = '';
@@ -53,14 +67,22 @@ function pickCat(id: string) {
 }
 
 function tap(p: Product) {
-  if (p.soldOut) return;
+  if (isOut(p)) return;
+  if (remaining(p) !== null && remaining(p)! <= 0) return toast.err(`Stok ${p.name} tinggal ${p.stock}, semuanya sudah di pesanan`);
   const hasOpts = p.groupIds.some((id) => catalog.groupById.get(id)?.options.length);
   if (hasOpts) optFor.value = p;
   else cart.add({ key: p.id, productId: p.id, name: p.name, qty: 1, unit: p.price, desc: '', note: '', options: [] });
 }
 function addFromDialog(line: CartLine) {
+  const p = catalog.productById.get(line.productId);
+  if (p && p.stock !== null && cart.qtyOf(p.id) + line.qty > p.stock) return toast.err(`Stok ${p.name} tinggal ${p.stock}`);
   cart.add(line);
   optFor.value = null;
+}
+function changeQty(l: CartLine, qty: number) {
+  const p = catalog.productById.get(l.productId);
+  if (p && p.stock !== null && qty > l.qty && cart.qtyOf(p.id) + (qty - l.qty) > p.stock) return toast.err(`Stok ${p.name} tinggal ${p.stock}`);
+  cart.setQty(l.key, qty);
 }
 const hasOpts = (p: Product) => p.groupIds.some((id) => catalog.groupById.get(id)?.options.length);
 
@@ -90,10 +112,11 @@ async function submit(received?: number) {
     cartOpen.value = false;
     cart.clear();
     receipt.value = order;
-    catalog.load(); // perbarui "Terlaris hari ini"
+    catalog.load(); // perbarui "Terlaris hari ini" dan stok
+    notif.refresh(); // pesanan "bayar nanti" langsung muncul di lonceng
   } catch (e) {
     toast.err((e as Error).message);
-    if (/habis|tidak tersedia|tidak valid/i.test((e as Error).message)) catalog.load();
+    if (/habis|stok|tidak tersedia|tidak valid/i.test((e as Error).message)) catalog.load();
   } finally {
     paying.value = false;
   }
@@ -138,26 +161,29 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
           <span class="num" style="font-size: 13px; color: var(--muted)">{{ shown.length }} menu</span>
         </div>
         <p v-if="catalog.error" role="alert" style="color: var(--danger); font-weight: 600">{{ catalog.error }} <button class="btn" @click="catalog.load()">Coba lagi</button></p>
-        <div class="menu-grid">
-          <button
-            v-for="p in shown"
-            :key="p.id"
-            class="hov press"
-            :disabled="p.soldOut"
-            :aria-label="(hasOpts(p) ? 'Pilih opsi ' : 'Tambah ') + p.name + ', ' + rp(p.price) + (p.soldOut ? ', stok habis' : '')"
-            :style="{ position: 'relative', display: 'flex', flexDirection: 'column', textAlign: 'left', padding: '10px', gap: '10px', borderRadius: '16px', border: '2px solid ' + (cart.qtyOf(p.id) ? 'var(--accent)' : 'transparent'), background: 'var(--surface)', boxShadow: 'var(--shadow)', opacity: p.soldOut ? 0.5 : 1 }"
-            @click="tap(p)"
-          >
-            <img v-if="p.imageUrl" :src="p.imageUrl" alt="" style="width: 100%; aspect-ratio: 3 / 1; border-radius: 10px; object-fit: cover" />
-            <span v-else style="width: 100%; aspect-ratio: 3 / 1; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-size: 22px; font-weight: 800; letter-spacing: -0.02em">{{ initials(p.name) }}</span>
-            <span style="display: flex; flex-direction: column; gap: 2px; padding: 0 2px">
-              <span style="font-weight: 600; font-size: 15px; line-height: 1.3">{{ p.name }}</span>
-              <span class="num" style="font-weight: 700; color: var(--accent-text)">{{ rp(p.price) }}</span>
-              <span style="font-size: 12px; color: var(--muted)">{{ p.soldOut ? 'Stok habis' : hasOpts(p) ? 'Bisa diatur' : cart.qtyOf(p.id) ? 'Di pesanan' : 'Tersedia' }}</span>
-            </span>
-            <span v-if="cart.qtyOf(p.id)" class="num" style="position: absolute; top: 16px; right: 16px; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 13px; display: grid; place-items: center">{{ cart.qtyOf(p.id) }}</span>
-          </button>
-        </div>
+        <section v-for="sec in sections" :key="sec.id" style="display: flex; flex-direction: column; gap: 10px">
+          <h3 v-if="sec.label" class="sec-label"><Icon :name="sec.icon" :size="16" />{{ sec.label }}<span class="num" style="font-weight: 600; color: var(--muted)">{{ sec.items.length }}</span></h3>
+          <div class="menu-grid">
+            <button
+              v-for="p in sec.items"
+              :key="p.id"
+              class="hov press"
+              :disabled="isOut(p)"
+              :aria-label="(hasOpts(p) ? 'Pilih opsi ' : 'Tambah ') + p.name + ', ' + rp(p.price) + ', ' + stockText(p)"
+              :style="{ position: 'relative', display: 'flex', flexDirection: 'column', textAlign: 'left', padding: '8px', gap: '8px', borderRadius: '16px', border: '2px solid ' + (cart.qtyOf(p.id) ? 'var(--accent)' : 'transparent'), background: 'var(--surface)', boxShadow: 'var(--shadow)', opacity: isOut(p) ? 0.5 : 1 }"
+              @click="tap(p)"
+            >
+              <img v-if="p.imageUrl" :src="p.imageUrl" alt="" loading="lazy" style="width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; object-fit: cover; background: var(--surface-2)" />
+              <span v-else style="width: 100%; aspect-ratio: 1 / 1; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-size: 26px; font-weight: 800; letter-spacing: -0.02em">{{ initials(p.name) }}</span>
+              <span style="display: flex; flex-direction: column; gap: 2px; padding: 0 2px">
+                <span style="font-weight: 600; font-size: 15px; line-height: 1.3">{{ p.name }}</span>
+                <span class="num" style="font-weight: 700; color: var(--accent-text)">{{ rp(p.price) }}</span>
+                <span class="num" style="font-size: 12px; font-weight: 600" :style="{ color: stockColor[stockState(p)] }">{{ p.stock !== null || isOut(p) ? stockText(p) : hasOpts(p) ? 'Bisa diatur' : 'Tersedia' }}</span>
+              </span>
+              <span v-if="cart.qtyOf(p.id)" class="num" style="position: absolute; top: 14px; right: 14px; min-width: 28px; height: 28px; padding: 0 8px; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-weight: 700; font-size: 13px; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.25)">{{ cart.qtyOf(p.id) }}</span>
+            </button>
+          </div>
+        </section>
         <p v-if="catalog.loaded && !shown.length" style="margin: 0; padding: 40px 0; text-align: center; color: var(--muted)">{{ query ? 'Menu tidak ditemukan. Coba kata lain.' : 'Belum ada menu di sini.' }}</p>
       </section>
     </div>
@@ -192,9 +218,9 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
             <div class="num" style="font-size: 13px; color: var(--muted)">{{ rp(l.unit) }}</div>
           </div>
           <div style="display: flex; align-items: center; gap: 4px; border: 1px solid var(--border); border-radius: 10px; padding: 2px">
-            <button :aria-label="'Kurangi ' + l.name" style="width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; font-size: 18px; font-weight: 600" @click="cart.setQty(l.key, l.qty - 1)">−</button>
+            <button :aria-label="'Kurangi ' + l.name" style="width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; font-size: 18px; font-weight: 600" @click="changeQty(l, l.qty - 1)">−</button>
             <span class="num" style="min-width: 22px; text-align: center; font-weight: 700">{{ l.qty }}</span>
-            <button :aria-label="'Tambah ' + l.name" style="width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; font-size: 18px; font-weight: 600" @click="cart.setQty(l.key, l.qty + 1)">+</button>
+            <button :aria-label="'Tambah ' + l.name" style="width: 36px; height: 36px; border: 0; border-radius: 8px; background: transparent; font-size: 18px; font-weight: 600" @click="changeQty(l, l.qty + 1)">+</button>
           </div>
           <div class="num" style="width: 84px; text-align: right; font-weight: 700; font-size: 14px">{{ rp(l.unit * l.qty) }}</div>
         </div>
@@ -232,5 +258,6 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
 
 <style scoped>
 .cat-head { font-size: 11px; font-weight: 700; color: var(--muted); padding: 10px 10px 4px; text-transform: uppercase; letter-spacing: 0.05em; }
+.sec-label { margin: 6px 0 0; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent-text); padding-bottom: 6px; border-bottom: 2px solid var(--accent-soft); }
 .cat-tile { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; }
 </style>

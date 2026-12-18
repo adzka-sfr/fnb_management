@@ -44,8 +44,9 @@ export class CatalogService {
         name: p.name,
         price: p.price,
         imageUrl: p.imageUrl,
-        isFavorite: p.isFavorite,
+        isSignature: p.isSignature,
         soldOut: p.soldOut,
+        stock: p.stock,
         sortOrder: p.sortOrder,
         groupIds: p.modifierGroups.map((g) => g.groupId),
       })),
@@ -98,17 +99,54 @@ export class CatalogService {
     return { ok: true };
   }
 
-  async createProduct(tenantId: string, data: { categoryId: string; name: string; price: number; isFavorite?: boolean; soldOut?: boolean }) {
+  async createProduct(tenantId: string, data: { categoryId: string; name: string; price: number; isSignature?: boolean; soldOut?: boolean; stock?: number | null }) {
     await this.category(tenantId, data.categoryId);
     const max = await this.prisma.product.aggregate({ where: { tenantId, categoryId: data.categoryId }, _max: { sortOrder: true } });
     return this.prisma.product.create({
-      data: { tenantId, categoryId: data.categoryId, name: data.name.trim(), price: data.price, isFavorite: !!data.isFavorite, soldOut: !!data.soldOut, sortOrder: (max._max.sortOrder ?? 0) + 1 },
+      data: { tenantId, categoryId: data.categoryId, name: data.name.trim(), price: data.price, isSignature: !!data.isSignature, soldOut: !!data.soldOut, stock: data.stock ?? null, sortOrder: (max._max.sortOrder ?? 0) + 1 },
     });
   }
-  async updateProduct(tenantId: string, id: string, data: { categoryId?: string; name?: string; price?: number; isFavorite?: boolean; soldOut?: boolean }) {
+  async updateProduct(tenantId: string, id: string, data: { categoryId?: string; name?: string; price?: number; isSignature?: boolean; soldOut?: boolean; stock?: number | null }) {
     await this.product(tenantId, id);
     if (data.categoryId) await this.category(tenantId, data.categoryId);
     return this.prisma.product.update({ where: { id }, data: { ...data, name: data.name?.trim() } });
+  }
+  async bulkUpdate(tenantId: string, data: { ids: string[]; isSignature?: boolean; soldOut?: boolean; categoryId?: string }) {
+    if (data.categoryId) await this.category(tenantId, data.categoryId);
+    const patch: { isSignature?: boolean; soldOut?: boolean; categoryId?: string } = {};
+    if (data.isSignature !== undefined) patch.isSignature = data.isSignature;
+    if (data.soldOut !== undefined) patch.soldOut = data.soldOut;
+    if (data.categoryId) patch.categoryId = data.categoryId;
+    if (!Object.keys(patch).length) throw new BadRequestException('Tidak ada perubahan');
+    const res = await this.prisma.product.updateMany({ where: { tenantId, deletedAt: null, id: { in: data.ids } }, data: patch });
+    return { ok: true, count: res.count };
+  }
+  async setStock(tenantId: string, items: { id: string; stock?: number | null; delta?: number }[]) {
+    const ids = items.map((i) => i.id);
+    const owned = new Set((await this.prisma.product.findMany({ where: { tenantId, deletedAt: null, id: { in: ids } }, select: { id: true } })).map((p) => p.id));
+    const ops = items.filter((i) => owned.has(i.id)).map((i) => {
+      if (i.delta !== undefined && i.stock === undefined) {
+        // tambah/kurangi; stok tidak pernah di bawah 0
+        return this.prisma.$executeRaw`UPDATE Product SET stock = GREATEST(0, COALESCE(stock, 0) + ${i.delta}) WHERE id = ${i.id}`;
+      }
+      return this.prisma.product.update({ where: { id: i.id }, data: { stock: i.stock ?? null } });
+    });
+    await this.prisma.$transaction(ops);
+    const rows = await this.prisma.product.findMany({ where: { id: { in: [...owned] } }, select: { id: true, stock: true } });
+    return { ok: true, items: rows };
+  }
+  async setGroupProducts(tenantId: string, groupId: string, productIds: string[]) {
+    await this.group(tenantId, groupId);
+    const products = await this.prisma.product.findMany({ where: { tenantId, deletedAt: null, id: { in: productIds } }, select: { id: true } });
+    const keep = products.map((p) => p.id);
+    const existing = await this.prisma.productModifierGroup.findMany({ where: { groupId }, select: { productId: true } });
+    const has = new Set(existing.map((e) => e.productId));
+    const add = keep.filter((id) => !has.has(id));
+    await this.prisma.$transaction([
+      this.prisma.productModifierGroup.deleteMany({ where: { groupId, productId: { notIn: keep } } }),
+      this.prisma.productModifierGroup.createMany({ data: add.map((productId) => ({ productId, groupId, sortOrder: 99 })) }),
+    ]);
+    return { ok: true, count: keep.length };
   }
   async setImage(tenantId: string, id: string, imageUrl: string | null) {
     await this.product(tenantId, id);

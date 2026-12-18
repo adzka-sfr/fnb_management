@@ -7,6 +7,7 @@ const router = createRouter({
   history: createWebHistory(),
   routes: [
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
+    { path: '/aktivasi/:code', name: 'activate', component: () => import('./views/ActivateView.vue'), meta: { public: true } },
     { path: '/platform', name: 'platform', component: () => import('./views/PlatformView.vue') },
     {
       path: '/',
@@ -20,6 +21,13 @@ const router = createRouter({
         { path: 'opsi-menu', name: 'optset', component: () => import('./views/OptionsView.vue'), meta: { menu: 'optset' } },
         { path: 'pengaturan/navigasi', name: 'navset', component: () => import('./views/NavSettingsView.vue'), meta: { menu: 'navset' } },
         { path: 'pengaturan/outlet', name: 'outlet', component: () => import('./views/OutletView.vue'), meta: { menu: 'outlet' } },
+        { path: 'pengaturan/tampilan', name: 'theme', component: () => import('./views/ThemeView.vue'), meta: { menu: 'theme' } },
+        { path: 'pengaturan/struk', name: 'receipt', component: () => import('./views/ReceiptDesignView.vue'), meta: { menu: 'receipt' } },
+        { path: 'pengaturan/akun', name: 'accounts', component: () => import('./views/AccountsView.vue'), meta: { menu: 'accounts' } },
+        { path: 'pengaturan/perangkat', name: 'devices', component: () => import('./views/DevicesView.vue'), meta: { menu: 'devices' } },
+        { path: 'pengaturan/profil', name: 'profile', component: () => import('./views/ProfileView.vue'), meta: { menu: 'profile' } },
+        { path: 'stok', name: 'stock', component: () => import('./views/StockView.vue'), meta: { menu: 'stock' } },
+        { path: 'dapur', name: 'kitchen', component: () => import('./views/KitchenView.vue'), meta: { menu: 'kitchen' } },
         { path: 'segera/:id', name: 'soon', component: () => import('./views/ComingSoonView.vue') },
       ],
     },
@@ -29,6 +37,7 @@ const router = createRouter({
 
 export const ROUTE_OF: Record<string, string> = {
   pos: 'pos', orders: 'orders', summary: 'summary', products: 'products', optset: 'optset', navset: 'navset', outlet: 'outlet',
+  theme: 'theme', receipt: 'receipt', accounts: 'accounts', devices: 'devices', profile: 'profile', stock: 'stock', kitchen: 'kitchen',
 };
 
 router.beforeEach(async (to) => {

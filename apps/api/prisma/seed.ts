@@ -18,7 +18,7 @@ const CATS: [string, string, string][] = [
   ['nasi', 'Nasi', 'bowl'], ['mie', 'Mie', 'noodle'], ['camilan', 'Camilan', 'fries'], ['roti', 'Roti & pastry', 'bread'],
   ['dessert', 'Dessert', 'cake'], ['paket', 'Paket hemat', 'gift'], ['tambahan', 'Tambahan', 'plus'], ['botol', 'Kopi botolan', 'bottle'],
 ];
-const MENU: { k: string; cat: string; name: string; price: number; fav?: boolean; soldOut?: boolean }[] = [
+const MENU: { k: string; cat: string; name: string; price: number; fav?: boolean; soldOut?: boolean; stock?: number }[] = [
   { k: 'k1', cat: 'kopi', name: 'Espresso', price: 18000 },
   { k: 'k2', cat: 'kopi', name: 'Americano', price: 22000 },
   { k: 'k3', cat: 'kopi', name: 'Kopi Susu Gula Aren', price: 25000, fav: true },
@@ -44,19 +44,19 @@ const MENU: { k: string; cat: string; name: string; price: number; fav?: boolean
   { k: 'c2', cat: 'camilan', name: 'Pisang Goreng Madu', price: 20000 },
   { k: 'c4', cat: 'camilan', name: 'Cireng Rujak', price: 18000 },
   { k: 'c5', cat: 'camilan', name: 'Tahu Cabai Garam', price: 20000 },
-  { k: 'm4', cat: 'roti', name: 'Roti Bakar Coklat Keju', price: 24000 },
-  { k: 'c3', cat: 'roti', name: 'Croissant Butter', price: 25000, soldOut: true },
-  { k: 'r1', cat: 'roti', name: 'Banana Bread', price: 22000 },
+  { k: 'm4', cat: 'roti', name: 'Roti Bakar Coklat Keju', price: 24000, stock: 12 },
+  { k: 'c3', cat: 'roti', name: 'Croissant Butter', price: 25000, soldOut: true, stock: 0 },
+  { k: 'r1', cat: 'roti', name: 'Banana Bread', price: 22000, stock: 6 },
   { k: 'd1', cat: 'dessert', name: 'Affogato', price: 30000 },
-  { k: 'd2', cat: 'dessert', name: 'Puding Coklat', price: 18000 },
+  { k: 'd2', cat: 'dessert', name: 'Puding Coklat', price: 18000, stock: 8 },
   { k: 'd3', cat: 'dessert', name: 'Es Krim Vanila', price: 15000 },
-  { k: 'p1', cat: 'paket', name: 'Paket Sarapan', price: 35000, fav: true },
+  { k: 'p1', cat: 'paket', name: 'Paket Sarapan', price: 35000, fav: true, stock: 20 },
   { k: 'p2', cat: 'paket', name: 'Paket Makan Siang', price: 45000 },
   { k: 'a1', cat: 'tambahan', name: 'Nasi Putih', price: 6000 },
   { k: 'a2', cat: 'tambahan', name: 'Telur Ceplok', price: 5000 },
   { k: 'a3', cat: 'tambahan', name: 'Kerupuk', price: 3000 },
-  { k: 'b1', cat: 'botol', name: 'Kopi Susu 1 Liter', price: 85000 },
-  { k: 'b2', cat: 'botol', name: 'Cold Brew Botol', price: 35000 },
+  { k: 'b1', cat: 'botol', name: 'Kopi Susu 1 Liter', price: 85000, stock: 4 },
+  { k: 'b2', cat: 'botol', name: 'Cold Brew Botol', price: 35000, stock: 15 },
 ];
 const GROUPS: { k: string; name: string; multi: boolean; opts: [string, number][] }[] = [
   { k: 'size', name: 'Ukuran', multi: false, opts: [['Regular', 0], ['Large', 6000]] },
@@ -100,8 +100,10 @@ async function main() {
   }
 
   // 3. Usaha contoh
-  if (await prisma.tenant.findUnique({ where: { slug: 'kopi-senja' } })) {
-    console.log('Data contoh Kopi Senja sudah ada, dilewati.');
+  const existing = await prisma.tenant.findUnique({ where: { slug: 'kopi-senja' } });
+  if (existing) {
+    await upgradeExisting(existing.id);
+    console.log('Data contoh Kopi Senja sudah ada, hanya dilengkapi (akun dapur, stok contoh).');
     return;
   }
   const tenant = await prisma.tenant.create({ data: { name: 'Kopi Senja', slug: 'kopi-senja', planId: plan.id } });
@@ -110,10 +112,12 @@ async function main() {
   });
   const pin = (p: string) => bcrypt.hash(p, 10);
   await prisma.user.create({
-    data: { tenantId: tenant.id, name: 'Maya Sari', email: 'pemilik@kopisenja.test', passwordHash: await bcrypt.hash('pemilik123', 10), pinHash: await pin('0000'), role: 'OWNER' },
+    // pemilik masuk dengan email + kata sandi saja (tanpa PIN)
+    data: { tenantId: tenant.id, name: 'Maya Sari', email: 'pemilik@kopisenja.test', passwordHash: await bcrypt.hash('pemilik123', 10), role: 'OWNER' },
   });
   const rina = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Rina Putri', pinHash: await pin('1234'), role: 'CASHIER' } });
   const dimas = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Dimas Arya', pinHash: await pin('5678'), role: 'CASHIER' } });
+  await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Bayu Dapur', pinHash: await pin('2468'), role: 'KITCHEN' } });
 
   const catId: Record<string, string> = {};
   for (const [i, [k, name, icon]] of CATS.entries()) {
@@ -122,7 +126,7 @@ async function main() {
   const prod: Record<string, { id: string; name: string; price: number }> = {};
   for (const [i, m] of MENU.entries()) {
     const p = await prisma.product.create({
-      data: { tenantId: tenant.id, categoryId: catId[m.cat], name: m.name, price: m.price, isFavorite: !!m.fav, soldOut: !!m.soldOut, sortOrder: i + 1 },
+      data: { tenantId: tenant.id, categoryId: catId[m.cat], name: m.name, price: m.price, isSignature: !!m.fav, soldOut: !!m.soldOut, stock: m.stock ?? null, sortOrder: i + 1 },
     });
     prod[m.k] = p;
   }
@@ -197,6 +201,20 @@ async function main() {
   await makeOrder(today, recent(2), 'TAKE_AWAY', [['n1', 1, [['Ukuran', 'Large'], ['Gula', 'No sugar']]]], 'OPEN', dimas.id);
 
   console.log(`Data contoh dibuat: outlet ${outlet.name}, ${MENU.length} menu, ${counter[today]} pesanan hari ini (2 belum dibayar), ${counter[yesterday]} kemarin.`);
+}
+
+/** Data contoh lama (sebelum catatan uji Tahap 1): tambah akun dapur, hapus PIN pemilik, isi stok contoh. Aman diulang. */
+async function upgradeExisting(tenantId: string) {
+  const outlet = await prisma.outlet.findFirst({ where: { tenantId }, orderBy: { createdAt: 'asc' } });
+  if (!(await prisma.user.findFirst({ where: { tenantId, role: 'KITCHEN' } }))) {
+    await prisma.user.create({ data: { tenantId, outletId: outlet?.id, name: 'Bayu Dapur', pinHash: await bcrypt.hash('2468', 10), role: 'KITCHEN' } });
+  }
+  await prisma.user.updateMany({ where: { tenantId, role: 'OWNER' }, data: { pinHash: null } });
+  if (!(await prisma.product.count({ where: { tenantId, stock: { not: null } } }))) {
+    for (const m of MENU.filter((x) => x.stock !== undefined)) {
+      await prisma.product.updateMany({ where: { tenantId, name: m.name, deletedAt: null }, data: { stock: m.stock } });
+    }
+  }
 }
 
 main()

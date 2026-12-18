@@ -4,8 +4,8 @@
 // Uang disimpan sebagai bilangan bulat Rupiah (tanpa desimal).
 
 generator client {
-  provider     = "prisma-client"
-  output       = "../src/generated/prisma"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
   moduleFormat        = "cjs"
   importFileExtension = ""
 }
@@ -23,6 +23,7 @@ enum Role {
   SUPER_ADMIN // penyedia platform (kamu), tidak terikat tenant
   OWNER // pemilik usaha
   CASHIER // kasir
+  KITCHEN // dapur: hanya layar dapur dan stok
 }
 
 enum OrderType {
@@ -56,6 +57,7 @@ model Tenant {
   modifierGroups ModifierGroup[]
   orders         Order[]
   settings       TenantSetting[]
+  devices        Device[]
   plan           Plan?           @relation(fields: [planId], references: [id])
 }
 
@@ -76,6 +78,7 @@ model Outlet {
   users            User[]
   orders           Order[]
   featureOverrides OutletFeature[]
+  devices          Device[]
 
   @@unique([tenantId, code])
 }
@@ -119,18 +122,19 @@ model Category {
 }
 
 model Product {
-  id         String    @id @default(uuid(7)) @db.Char(36)
-  tenantId   String    @db.Char(36)
-  categoryId String    @db.Char(36)
-  name       String    @db.VarChar(120)
-  price      Int
-  imageUrl   String?   @db.VarChar(255)
-  isFavorite Boolean   @default(false)
-  soldOut    Boolean   @default(false)
-  sortOrder  Int       @default(0)
-  deletedAt  DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  id          String    @id @default(uuid(7)) @db.Char(36)
+  tenantId    String    @db.Char(36)
+  categoryId  String    @db.Char(36)
+  name        String    @db.VarChar(120)
+  price       Int
+  imageUrl    String?   @db.VarChar(255)
+  isSignature Boolean   @default(false) // tampil di pintasan Signature kasir
+  soldOut     Boolean   @default(false)
+  stock       Int? // stok menu siap jual; null = tidak dilacak
+  sortOrder   Int       @default(0)
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   tenant         Tenant                 @relation(fields: [tenantId], references: [id])
   category       Category               @relation(fields: [categoryId], references: [id])
@@ -181,24 +185,25 @@ model ProductModifierGroup {
 }
 
 model Order {
-  id           String      @id @default(uuid(7)) @db.Char(36)
-  tenantId     String      @db.Char(36)
-  outletId     String      @db.Char(36)
-  no           String      @db.VarChar(40)
-  mutationId   String?     @unique @db.VarChar(64) // kunci idempoten dari perangkat
-  type         OrderType
-  tableNo      String?     @db.VarChar(10)
-  status       OrderStatus @default(OPEN)
-  subtotal     Int
-  tax          Int
-  total        Int
-  taxRate      Int
-  cashierId    String      @db.Char(36)
-  cancelReason String?     @db.VarChar(255)
-  createdAt    DateTime    @default(now())
-  paidAt       DateTime?
-  cancelledAt  DateTime?
-  updatedAt    DateTime    @updatedAt
+  id            String      @id @default(uuid(7)) @db.Char(36)
+  tenantId      String      @db.Char(36)
+  outletId      String      @db.Char(36)
+  no            String      @db.VarChar(40)
+  mutationId    String?     @unique @db.VarChar(64) // kunci idempoten dari perangkat
+  type          OrderType
+  tableNo       String?     @db.VarChar(10)
+  status        OrderStatus @default(OPEN)
+  subtotal      Int
+  tax           Int
+  total         Int
+  taxRate       Int
+  cashierId     String      @db.Char(36)
+  cancelReason  String?     @db.VarChar(255)
+  kitchenDoneAt DateTime? // dapur menandai pesanan selesai dibuat
+  createdAt     DateTime    @default(now())
+  paidAt        DateTime?
+  cancelledAt   DateTime?
+  updatedAt     DateTime    @updatedAt
 
   tenant   Tenant      @relation(fields: [tenantId], references: [id])
   outlet   Outlet      @relation(fields: [outletId], references: [id])
@@ -252,6 +257,28 @@ model Payment {
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId])
+}
+
+// Perangkat (tablet/HP/laptop) yang terdaftar ke satu outlet.
+// Pemilik membuat link aktivasi sekali pakai; setelah dipakai satu perangkat, link tidak bisa dipakai perangkat lain.
+model Device {
+  id             String    @id @default(uuid(7)) @db.Char(36)
+  tenantId       String    @db.Char(36)
+  outletId       String    @db.Char(36)
+  name           String    @db.VarChar(60)
+  activationCode String?   @unique @db.VarChar(40) // dikosongkan setelah dipakai
+  codeExpiresAt  DateTime?
+  activatedAt    DateTime?
+  lastSeenAt     DateTime?
+  userAgent      String?   @db.VarChar(255)
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+  outlet Outlet @relation(fields: [outletId], references: [id])
+
+  @@index([outletId])
 }
 
 // Pengaturan per tenant dalam bentuk JSON, mis. "theme" dan "navigation".

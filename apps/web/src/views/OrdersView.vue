@@ -10,9 +10,13 @@ import { clock, rp, todayISO } from '../lib/format';
 import type { Order } from '../lib/types';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
+import { useNotif } from '../stores/notif';
+import { useCatalog } from '../stores/catalog';
 
 const s = useSession();
 const toast = useToast();
+const notif = useNotif();
+const catalog = useCatalog();
 const date = ref(todayISO());
 const status = ref<'' | 'OPEN' | 'PAID' | 'CANCELLED'>('');
 const data = ref<{ counts: Record<string, number>; orders: Order[] } | null>(null);
@@ -61,6 +65,7 @@ async function pay(received: number) {
     detail.value = null;
     paidReceipt.value = o;
     load();
+    notif.refresh();
   } catch (e) {
     toast.err((e as Error).message);
   } finally {
@@ -76,6 +81,8 @@ async function doCancel() {
     cancelReason.value = '';
     detail.value = o;
     load();
+    notif.refresh();
+    if (catalog.loaded) catalog.load(); // stok dikembalikan
   } catch (e) {
     toast.err((e as Error).message);
   }
@@ -139,6 +146,7 @@ const print = () => window.print();
   <Sheet v-if="detail" :title="detail.no" :subtitle="place(detail) + ' · ' + STATUS[detail.status].label" :width="440" @close="detail = null">
     <div style="display: flex; flex-direction: column; gap: 12px">
       <div v-if="detail.status === 'CANCELLED'" style="padding: 12px 14px; border-radius: 12px; background: var(--surface-2); font-size: 14px">Dibatalkan: {{ detail.cancelReason }}</div>
+      <div v-else-if="s.me?.features.includes('KDS')" class="num" style="padding: 10px 14px; border-radius: 12px; background: var(--surface-2); font-size: 14px">Dapur: {{ detail.kitchenDoneAt ? 'selesai pukul ' + clock(detail.kitchenDoneAt) : 'sedang diproses' }}</div>
       <Receipt :order="detail" />
     </div>
     <template #footer>

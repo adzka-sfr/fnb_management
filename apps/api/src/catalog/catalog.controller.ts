@@ -1,14 +1,11 @@
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { diskStorage } from 'multer';
-import { extname } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, Length, Max, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsInt, IsOptional, IsString, Length, Max, Min, ValidateNested } from 'class-validator';
 import { CatalogService } from './catalog.service';
 import { CurrentUser, Menu, Roles } from '../common/auth-user';
 import type { AuthUser } from '../common/auth-user';
-import { UPLOAD_DIR } from '../common/upload';
+import { imageUpload } from '../common/upload';
 
 class CategoryDto {
   @IsString() @Length(1, 80) name: string;
@@ -25,15 +22,36 @@ class ProductDto {
   @IsString() categoryId: string;
   @IsString() @Length(1, 120) name: string;
   @IsInt() @Min(0) @Max(100_000_000) price: number;
-  @IsOptional() @IsBoolean() isFavorite?: boolean;
+  @IsOptional() @IsBoolean() isSignature?: boolean;
   @IsOptional() @IsBoolean() soldOut?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) stock?: number | null;
 }
 class ProductPatchDto {
   @IsOptional() @IsString() categoryId?: string;
   @IsOptional() @IsString() @Length(1, 120) name?: string;
   @IsOptional() @IsInt() @Min(0) @Max(100_000_000) price?: number;
-  @IsOptional() @IsBoolean() isFavorite?: boolean;
+  @IsOptional() @IsBoolean() isSignature?: boolean;
   @IsOptional() @IsBoolean() soldOut?: boolean;
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) stock?: number | null;
+}
+class BulkProductDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @IsString({ each: true }) ids: string[];
+  @IsOptional() @IsBoolean() isSignature?: boolean;
+  @IsOptional() @IsBoolean() soldOut?: boolean;
+  @IsOptional() @IsString() categoryId?: string;
+}
+class ProductIdsDto {
+  @IsArray() @ArrayMaxSize(1000) @IsString({ each: true }) productIds: string[];
+}
+class StockItemDto {
+  @IsString() id: string;
+  /** Set jumlah stok. null = tidak dilacak. */
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) stock?: number | null;
+  /** Tambah/kurangi stok dari jumlah sekarang. */
+  @IsOptional() @IsInt() @Min(-1_000_000) @Max(1_000_000) delta?: number;
+}
+class StockDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @ValidateNested({ each: true }) @Type(() => StockItemDto) items: StockItemDto[];
 }
 class GroupIdsDto {
   @IsArray() @IsString({ each: true }) groupIds: string[];
@@ -48,15 +66,13 @@ class GroupDto {
   @IsArray() @ArrayMaxSize(30) @ValidateNested({ each: true }) @Type(() => OptionDto) options: OptionDto[];
 }
 
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
-
 @Controller('catalog')
 export class CatalogController {
   constructor(private catalog: CatalogService) {}
 
   /** Data menu lengkap untuk layar kasir dan halaman kelola menu. */
   @Get()
-  @Menu('pos', 'products', 'optset')
+  @Menu('pos', 'products', 'optset', 'stock')
   all(@CurrentUser() u: AuthUser) {
     return this.catalog.catalog(u.tid!, u.oid);
   }
@@ -82,6 +98,15 @@ export class CatalogController {
   createProduct(@CurrentUser() u: AuthUser, @Body() dto: ProductDto) {
     return this.catalog.createProduct(u.tid!, dto);
   }
+  /** Ubah banyak menu sekaligus: Signature, habis/tersedia, atau pindah kategori. */
+  @Patch('products/bulk') @Roles('OWNER') @Menu('products')
+  bulk(@CurrentUser() u: AuthUser, @Body() dto: BulkProductDto) {
+    return this.catalog.bulkUpdate(u.tid!, dto);
+  }
+  @Patch('stock') @Roles('OWNER') @Menu('stock')
+  stock(@CurrentUser() u: AuthUser, @Body() dto: StockDto) {
+    return this.catalog.setStock(u.tid!, dto.items);
+  }
   @Patch('products/:id') @Roles('OWNER') @Menu('products')
   updateProduct(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: ProductPatchDto) {
     return this.catalog.updateProduct(u.tid!, id, dto);
@@ -91,17 +116,7 @@ export class CatalogController {
     return this.catalog.deleteProduct(u.tid!, id);
   }
   @Post('products/:id/image') @Roles('OWNER') @Menu('products')
-  @UseInterceptors(
-    FileInterceptor('file', {
-      storage: diskStorage({
-        destination: UPLOAD_DIR,
-        filename: (_req, file, cb) => cb(null, `${randomUUID()}${extname(file.originalname).toLowerCase() || '.jpg'}`),
-      }),
-      limits: { fileSize: 2 * 1024 * 1024 },
-      fileFilter: (_req, file, cb) =>
-        IMAGE_TYPES.includes(file.mimetype) ? cb(null, true) : cb(new BadRequestException('Foto harus JPG, PNG, atau WEBP'), false),
-    }),
-  )
+  @UseInterceptors(FileInterceptor('file', imageUpload))
   uploadImage(@CurrentUser() u: AuthUser, @Param('id') id: string, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('Pilih file foto dulu (maks. 2 MB)');
     return this.catalog.setImage(u.tid!, id, `/uploads/${file.filename}`);
@@ -118,6 +133,11 @@ export class CatalogController {
   @Post('modifier-groups') @Roles('OWNER') @Menu('optset')
   createGroup(@CurrentUser() u: AuthUser, @Body() dto: GroupDto) {
     return this.catalog.createGroup(u.tid!, dto);
+  }
+  /** Pasang satu grup opsi ke banyak menu sekaligus (menu yang tidak dipilih dilepas). */
+  @Put('modifier-groups/:id/products') @Roles('OWNER') @Menu('optset')
+  groupProducts(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: ProductIdsDto) {
+    return this.catalog.setGroupProducts(u.tid!, id, dto.productIds);
   }
   @Put('modifier-groups/:id') @Roles('OWNER') @Menu('optset')
   updateGroup(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: GroupDto) {

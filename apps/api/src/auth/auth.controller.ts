@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Headers, HttpCode, Post } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, Param, Post } from '@nestjs/common';
 import { IsEmail, IsOptional, IsString, Length, Matches } from 'class-validator';
 import { AuthService } from './auth.service';
 import { CurrentUser, Public } from '../common/auth-user';
@@ -22,8 +22,23 @@ export class AuthController {
   @Public()
   @Post('login')
   @HttpCode(200)
-  login(@Body() dto: LoginDto) {
-    return this.auth.loginEmail(dto.email, dto.password, dto.deviceToken);
+  login(@Body() dto: LoginDto, @Headers('user-agent') ua?: string) {
+    return this.auth.loginEmail(dto.email, dto.password, dto.deviceToken, ua);
+  }
+
+  /** Cek link aktivasi perangkat sebelum dipakai. */
+  @Public()
+  @Get('activate/:code')
+  activationInfo(@Param('code') code: string) {
+    return this.auth.activationInfo(code);
+  }
+
+  /** Daftarkan perangkat ini memakai link aktivasi sekali pakai dari pemilik. */
+  @Public()
+  @Post('activate/:code')
+  @HttpCode(200)
+  activate(@Param('code') code: string, @Headers('user-agent') ua?: string) {
+    return this.auth.activate(code, ua);
   }
 
   /** Info outlet + daftar karyawan untuk layar PIN (butuh token perangkat). */
