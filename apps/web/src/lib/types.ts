@@ -1,0 +1,21 @@
+export interface NavItem { id: string; label: string; icon: string; kids?: NavItem[] }
+export interface Me {
+  user: { id: string; name: string; role: 'SUPER_ADMIN' | 'OWNER' | 'CASHIER'; initials: string };
+  outlet: { id: string; name: string; code: string; address: string | null; taxRate: number; receiptFooter: string | null } | null;
+  features: string[];
+  nav: NavItem[];
+  bottom: string[];
+  theme: import('./theme').Theme | null;
+}
+export interface Category { id: string; name: string; icon: string; sortOrder: number; count: number }
+export interface Product { id: string; categoryId: string; name: string; price: number; imageUrl: string | null; isFavorite: boolean; soldOut: boolean; sortOrder: number; groupIds: string[] }
+export interface ModOption { id: string; name: string; price: number }
+export interface ModGroup { id: string; name: string; multi: boolean; sortOrder: number; options: ModOption[]; usedBy: number }
+export interface Catalog { topToday: string[]; categories: Category[]; products: Product[]; modifierGroups: ModGroup[] }
+export interface OrderItem { id: string; productId: string; name: string; qty: number; basePrice: number; unitPrice: number; total: number; note: string | null; modifiers: { groupName: string; name: string; price: number }[] }
+export interface Order {
+  id: string; no: string; type: 'DINE_IN' | 'TAKE_AWAY'; tableNo: string | null; status: 'OPEN' | 'PAID' | 'CANCELLED';
+  subtotal: number; tax: number; taxRate: number; total: number; createdAt: string; paidAt: string | null; cancelledAt: string | null; cancelReason: string | null;
+  cashier: string; outlet: { name: string; address: string | null; phone: string | null; receiptFooter: string | null; code: string };
+  payment: { method: string; received: number; change: number } | null; itemCount: number; items: OrderItem[];
+}

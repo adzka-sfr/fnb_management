@@ -1,0 +1,315 @@
+// Skema data Tahap 1 (kasir dasar).
+// Multi-tenant sejak awal: setiap usaha (tenant) punya outlet, karyawan, menu, dan pesanan sendiri.
+// ID memakai UUID v7 (urut waktu) supaya nanti bisa dibuat di perangkat saat offline (Tahap 3).
+// Uang disimpan sebagai bilangan bulat Rupiah (tanpa desimal).
+
+generator client {
+  provider     = "prisma-client"
+  output       = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  importFileExtension = ""
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+enum TenantStatus {
+  ACTIVE
+  SUSPENDED
+}
+
+enum Role {
+  SUPER_ADMIN // penyedia platform (kamu), tidak terikat tenant
+  OWNER // pemilik usaha
+  CASHIER // kasir
+}
+
+enum OrderType {
+  DINE_IN
+  TAKE_AWAY
+}
+
+enum OrderStatus {
+  OPEN // dibuka, belum dibayar
+  PAID // lunas
+  CANCELLED // dibatalkan
+}
+
+enum PaymentMethod {
+  CASH
+}
+
+model Tenant {
+  id        String       @id @default(uuid(7)) @db.Char(36)
+  name      String       @db.VarChar(120)
+  slug      String       @unique @db.VarChar(60)
+  status    TenantStatus @default(ACTIVE)
+  planId    String?      @db.Char(36)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+
+  outlets        Outlet[]
+  users          User[]
+  categories     Category[]
+  products       Product[]
+  modifierGroups ModifierGroup[]
+  orders         Order[]
+  settings       TenantSetting[]
+  plan           Plan?           @relation(fields: [planId], references: [id])
+}
+
+model Outlet {
+  id            String   @id @default(uuid(7)) @db.Char(36)
+  tenantId      String   @db.Char(36)
+  code          String   @db.VarChar(10) // dipakai di nomor transaksi, mis. KS
+  name          String   @db.VarChar(120)
+  address       String?  @db.VarChar(255)
+  phone         String?  @db.VarChar(30)
+  taxRate       Int      @default(10) // persen
+  receiptFooter String?  @db.VarChar(255)
+  active        Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  tenant           Tenant          @relation(fields: [tenantId], references: [id])
+  users            User[]
+  orders           Order[]
+  featureOverrides OutletFeature[]
+
+  @@unique([tenantId, code])
+}
+
+model User {
+  id             String    @id @default(uuid(7)) @db.Char(36)
+  tenantId       String?   @db.Char(36) // null untuk SUPER_ADMIN
+  outletId       String?   @db.Char(36) // outlet kerja kasir; null = semua outlet (pemilik)
+  name           String    @db.VarChar(120)
+  email          String?   @unique @db.VarChar(190)
+  passwordHash   String?   @db.VarChar(100)
+  pinHash        String?   @db.VarChar(100)
+  role           Role
+  active         Boolean   @default(true)
+  failedPinCount Int       @default(0)
+  pinLockedUntil DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  tenant Tenant? @relation(fields: [tenantId], references: [id])
+  outlet Outlet? @relation(fields: [outletId], references: [id])
+  orders Order[] @relation("cashier")
+
+  @@index([tenantId])
+}
+
+model Category {
+  id        String    @id @default(uuid(7)) @db.Char(36)
+  tenantId  String    @db.Char(36)
+  name      String    @db.VarChar(80)
+  icon      String    @default("cup") @db.VarChar(30)
+  sortOrder Int       @default(0)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant   Tenant    @relation(fields: [tenantId], references: [id])
+  products Product[]
+
+  @@index([tenantId, sortOrder])
+}
+
+model Product {
+  id         String    @id @default(uuid(7)) @db.Char(36)
+  tenantId   String    @db.Char(36)
+  categoryId String    @db.Char(36)
+  name       String    @db.VarChar(120)
+  price      Int
+  imageUrl   String?   @db.VarChar(255)
+  isFavorite Boolean   @default(false)
+  soldOut    Boolean   @default(false)
+  sortOrder  Int       @default(0)
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  tenant         Tenant                 @relation(fields: [tenantId], references: [id])
+  category       Category               @relation(fields: [categoryId], references: [id])
+  modifierGroups ProductModifierGroup[]
+  orderItems     OrderItem[]
+
+  @@index([tenantId, categoryId])
+}
+
+model ModifierGroup {
+  id        String    @id @default(uuid(7)) @db.Char(36)
+  tenantId  String    @db.Char(36)
+  name      String    @db.VarChar(60)
+  multi     Boolean   @default(false) // true = boleh pilih lebih dari satu (opsional)
+  sortOrder Int       @default(0)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  tenant   Tenant                 @relation(fields: [tenantId], references: [id])
+  options  Modifier[]
+  products ProductModifierGroup[]
+
+  @@index([tenantId])
+}
+
+model Modifier {
+  id        String @id @default(uuid(7)) @db.Char(36)
+  groupId   String @db.Char(36)
+  name      String @db.VarChar(60)
+  price     Int    @default(0)
+  sortOrder Int    @default(0)
+
+  group ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+}
+
+model ProductModifierGroup {
+  productId String @db.Char(36)
+  groupId   String @db.Char(36)
+  sortOrder Int    @default(0)
+
+  product Product       @relation(fields: [productId], references: [id], onDelete: Cascade)
+  group   ModifierGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@id([productId, groupId])
+}
+
+model Order {
+  id           String      @id @default(uuid(7)) @db.Char(36)
+  tenantId     String      @db.Char(36)
+  outletId     String      @db.Char(36)
+  no           String      @db.VarChar(40)
+  mutationId   String?     @unique @db.VarChar(64) // kunci idempoten dari perangkat
+  type         OrderType
+  tableNo      String?     @db.VarChar(10)
+  status       OrderStatus @default(OPEN)
+  subtotal     Int
+  tax          Int
+  total        Int
+  taxRate      Int
+  cashierId    String      @db.Char(36)
+  cancelReason String?     @db.VarChar(255)
+  createdAt    DateTime    @default(now())
+  paidAt       DateTime?
+  cancelledAt  DateTime?
+  updatedAt    DateTime    @updatedAt
+
+  tenant   Tenant      @relation(fields: [tenantId], references: [id])
+  outlet   Outlet      @relation(fields: [outletId], references: [id])
+  cashier  User        @relation("cashier", fields: [cashierId], references: [id])
+  items    OrderItem[]
+  payments Payment[]
+
+  @@unique([outletId, no])
+  @@index([outletId, createdAt])
+}
+
+model OrderItem {
+  id        String  @id @default(uuid(7)) @db.Char(36)
+  orderId   String  @db.Char(36)
+  productId String  @db.Char(36)
+  name      String  @db.VarChar(120) // salinan nama saat dijual
+  basePrice Int
+  unitPrice Int // harga dasar + opsi berbayar
+  qty       Int
+  total     Int
+  note      String? @db.VarChar(120)
+
+  order     Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  product   Product             @relation(fields: [productId], references: [id])
+  modifiers OrderItemModifier[]
+
+  @@index([orderId])
+}
+
+model OrderItemModifier {
+  id          String @id @default(uuid(7)) @db.Char(36)
+  orderItemId String @db.Char(36)
+  groupName   String @db.VarChar(60)
+  name        String @db.VarChar(60)
+  price       Int
+
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+
+  @@index([orderItemId])
+}
+
+model Payment {
+  id        String        @id @default(uuid(7)) @db.Char(36)
+  orderId   String        @db.Char(36)
+  method    PaymentMethod
+  amount    Int // yang dipakai untuk tagihan
+  received  Int // uang diterima
+  change    Int
+  createdAt DateTime      @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+}
+
+// Pengaturan per tenant dalam bentuk JSON, mis. "theme" dan "navigation".
+model TenantSetting {
+  tenantId  String   @db.Char(36)
+  key       String   @db.VarChar(40)
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  tenant Tenant @relation(fields: [tenantId], references: [id])
+
+  @@id([tenantId, key])
+}
+
+// ===== Paket dan fitur (diatur super admin) =====
+// Fitur = modul yang bisa dinyalakan/dimatikan per paket, dan dikecualikan per outlet.
+model Feature {
+  code        String  @id @db.VarChar(40) // mis. POS, ORDERS, MENU_MODIFIER
+  name        String  @db.VarChar(80)
+  description String? @db.VarChar(255)
+  stage       Int     @default(1) // tahap roadmap
+  core        Boolean @default(false) // fitur inti selalu aktif (mis. pengaturan tampilan)
+
+  plans     PlanFeature[]
+  overrides OutletFeature[]
+}
+
+model Plan {
+  id         String   @id @default(uuid(7)) @db.Char(36)
+  code       String   @unique @db.VarChar(30)
+  name       String   @db.VarChar(60)
+  priceMonth Int      @default(0)
+  active     Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  features PlanFeature[]
+  tenants  Tenant[]
+}
+
+model PlanFeature {
+  planId      String @db.Char(36)
+  featureCode String @db.VarChar(40)
+
+  plan    Plan    @relation(fields: [planId], references: [id], onDelete: Cascade)
+  feature Feature @relation(fields: [featureCode], references: [code], onDelete: Cascade)
+
+  @@id([planId, featureCode])
+}
+
+// Pengecualian per outlet: nyalakan fitur di luar paket, atau matikan fitur dari paket.
+model OutletFeature {
+  outletId    String  @db.Char(36)
+  featureCode String  @db.VarChar(40)
+  enabled     Boolean
+
+  outlet  Outlet  @relation(fields: [outletId], references: [id], onDelete: Cascade)
+  feature Feature @relation(fields: [featureCode], references: [code], onDelete: Cascade)
+
+  @@id([outletId, featureCode])
+}

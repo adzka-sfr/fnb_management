@@ -1,0 +1,207 @@
+/**
+ * Data contoh Tahap 1: satu usaha "Kopi Senja" dengan outlet Dago, menu cafe, opsi menu,
+ * akun pemilik + 2 kasir, paket yang menyalakan semua fitur Tahap 1, dan beberapa transaksi hari ini.
+ * Jalankan: npm run db:seed (aman diulang; data yang sudah ada tidak digandakan).
+ */
+import 'dotenv/config';
+import bcrypt from 'bcryptjs';
+import { PrismaClient } from '../src/generated/prisma/client';
+import { createAdapter } from '../src/prisma/prisma.service';
+import { FEATURES } from '../src/common/nav';
+import { calcTotals } from '../src/common/pricing';
+import { addDays, dayRange, localDate } from '../src/common/time';
+
+const prisma = new PrismaClient({ adapter: createAdapter() });
+
+const CATS: [string, string, string][] = [
+  ['kopi', 'Kopi', 'cup'], ['nonkopi', 'Non-kopi', 'glass'], ['teh', 'Teh', 'leaf'], ['jus', 'Jus & smoothie', 'juice'],
+  ['nasi', 'Nasi', 'bowl'], ['mie', 'Mie', 'noodle'], ['camilan', 'Camilan', 'fries'], ['roti', 'Roti & pastry', 'bread'],
+  ['dessert', 'Dessert', 'cake'], ['paket', 'Paket hemat', 'gift'], ['tambahan', 'Tambahan', 'plus'], ['botol', 'Kopi botolan', 'bottle'],
+];
+const MENU: { k: string; cat: string; name: string; price: number; fav?: boolean; soldOut?: boolean }[] = [
+  { k: 'k1', cat: 'kopi', name: 'Espresso', price: 18000 },
+  { k: 'k2', cat: 'kopi', name: 'Americano', price: 22000 },
+  { k: 'k3', cat: 'kopi', name: 'Kopi Susu Gula Aren', price: 25000, fav: true },
+  { k: 'k4', cat: 'kopi', name: 'Cappuccino', price: 28000, fav: true },
+  { k: 'k5', cat: 'kopi', name: 'Caffe Latte', price: 28000 },
+  { k: 'k6', cat: 'kopi', name: 'V60 Single Origin', price: 32000 },
+  { k: 'n1', cat: 'nonkopi', name: 'Matcha Latte', price: 30000, fav: true },
+  { k: 'n2', cat: 'nonkopi', name: 'Coklat Panas', price: 26000 },
+  { k: 'n5', cat: 'nonkopi', name: 'Red Velvet Latte', price: 28000 },
+  { k: 'n3', cat: 'teh', name: 'Teh Tarik', price: 20000 },
+  { k: 'n4', cat: 'teh', name: 'Lemon Tea', price: 18000 },
+  { k: 't1', cat: 'teh', name: 'Teh Melati', price: 15000 },
+  { k: 't2', cat: 'teh', name: 'Thai Tea', price: 22000 },
+  { k: 'j1', cat: 'jus', name: 'Jus Alpukat', price: 25000 },
+  { k: 'j2', cat: 'jus', name: 'Mango Smoothie', price: 28000 },
+  { k: 'j3', cat: 'jus', name: 'Jus Jeruk', price: 20000 },
+  { k: 'm1', cat: 'nasi', name: 'Nasi Goreng Kampung', price: 35000, fav: true },
+  { k: 'm3', cat: 'nasi', name: 'Chicken Katsu Rice', price: 38000 },
+  { k: 'm5', cat: 'nasi', name: 'Nasi Ayam Sambal Matah', price: 34000 },
+  { k: 'm2', cat: 'mie', name: 'Mie Goreng Jawa', price: 32000 },
+  { k: 'm6', cat: 'mie', name: 'Mie Kuah Pedas', price: 30000 },
+  { k: 'c1', cat: 'camilan', name: 'Kentang Goreng', price: 22000, fav: true },
+  { k: 'c2', cat: 'camilan', name: 'Pisang Goreng Madu', price: 20000 },
+  { k: 'c4', cat: 'camilan', name: 'Cireng Rujak', price: 18000 },
+  { k: 'c5', cat: 'camilan', name: 'Tahu Cabai Garam', price: 20000 },
+  { k: 'm4', cat: 'roti', name: 'Roti Bakar Coklat Keju', price: 24000 },
+  { k: 'c3', cat: 'roti', name: 'Croissant Butter', price: 25000, soldOut: true },
+  { k: 'r1', cat: 'roti', name: 'Banana Bread', price: 22000 },
+  { k: 'd1', cat: 'dessert', name: 'Affogato', price: 30000 },
+  { k: 'd2', cat: 'dessert', name: 'Puding Coklat', price: 18000 },
+  { k: 'd3', cat: 'dessert', name: 'Es Krim Vanila', price: 15000 },
+  { k: 'p1', cat: 'paket', name: 'Paket Sarapan', price: 35000, fav: true },
+  { k: 'p2', cat: 'paket', name: 'Paket Makan Siang', price: 45000 },
+  { k: 'a1', cat: 'tambahan', name: 'Nasi Putih', price: 6000 },
+  { k: 'a2', cat: 'tambahan', name: 'Telur Ceplok', price: 5000 },
+  { k: 'a3', cat: 'tambahan', name: 'Kerupuk', price: 3000 },
+  { k: 'b1', cat: 'botol', name: 'Kopi Susu 1 Liter', price: 85000 },
+  { k: 'b2', cat: 'botol', name: 'Cold Brew Botol', price: 35000 },
+];
+const GROUPS: { k: string; name: string; multi: boolean; opts: [string, number][] }[] = [
+  { k: 'size', name: 'Ukuran', multi: false, opts: [['Regular', 0], ['Large', 6000]] },
+  { k: 'sugar', name: 'Gula', multi: false, opts: [['Normal', 0], ['Less sugar', 0], ['No sugar', 0]] },
+  { k: 'ice', name: 'Es', multi: false, opts: [['Normal', 0], ['Less ice', 0], ['Tanpa es (panas)', 0]] },
+  { k: 'extra', name: 'Tambahan', multi: true, opts: [['Extra shot', 5000], ['Oat milk', 8000], ['Sirup vanila', 4000]] },
+  { k: 'spicy', name: 'Level pedas', multi: false, opts: [['Tidak pedas', 0], ['Sedang', 0], ['Pedas', 0]] },
+  { k: 'topping', name: 'Topping', multi: true, opts: [['Telur mata sapi', 5000], ['Kerupuk', 3000]] },
+];
+const ASSIGN: Record<string, string[]> = {
+  k3: ['size', 'sugar', 'ice', 'extra'], k4: ['size', 'sugar', 'ice', 'extra'], k5: ['size', 'sugar', 'ice', 'extra'],
+  n1: ['size', 'sugar', 'ice'], m1: ['spicy', 'topping'], m2: ['spicy', 'topping'],
+};
+// [jam, jenis, item (kode, qty)] untuk transaksi contoh hari ini
+const SAMPLE_TX: [string, 'DINE_IN' | 'TAKE_AWAY', [string, number][]][] = [
+  ['07:42', 'TAKE_AWAY', [['k2', 2]]], ['08:05', 'DINE_IN', [['k6', 1], ['m4', 1]]], ['08:31', 'TAKE_AWAY', [['k2', 1], ['c2', 1]]],
+  ['09:10', 'DINE_IN', [['k1', 1], ['m3', 1], ['n3', 1]]], ['09:48', 'DINE_IN', [['t2', 2], ['c1', 1]]], ['10:22', 'TAKE_AWAY', [['n4', 3]]],
+  ['11:05', 'DINE_IN', [['m3', 2], ['n4', 2]]], ['12:14', 'DINE_IN', [['m5', 2], ['m6', 1], ['n3', 3]]], ['12:40', 'TAKE_AWAY', [['k1', 1], ['j3', 1]]],
+  ['13:26', 'DINE_IN', [['j1', 2], ['c4', 1]]],
+];
+
+async function main() {
+  // 1. Katalog fitur dan paket
+  for (const f of FEATURES) {
+    await prisma.feature.upsert({
+      where: { code: f.code },
+      create: { code: f.code, name: f.name, stage: f.stage, core: !!f.core, description: f.description },
+      update: { name: f.name, stage: f.stage, core: !!f.core, description: f.description },
+    });
+  }
+  const stage1 = FEATURES.filter((f) => f.stage === 1).map((f) => f.code);
+  const plan = await prisma.plan.upsert({ where: { code: 'starter' }, create: { code: 'starter', name: 'Starter', priceMonth: 0 }, update: {} });
+  for (const code of stage1) {
+    await prisma.planFeature.upsert({ where: { planId_featureCode: { planId: plan.id, featureCode: code } }, create: { planId: plan.id, featureCode: code }, update: {} });
+  }
+
+  // 2. Super admin (penyedia platform)
+  const adminEmail = 'admin@platform.test';
+  if (!(await prisma.user.findUnique({ where: { email: adminEmail } }))) {
+    await prisma.user.create({ data: { name: 'Super Admin', email: adminEmail, passwordHash: await bcrypt.hash('admin12345', 10), role: 'SUPER_ADMIN' } });
+  }
+
+  // 3. Usaha contoh
+  if (await prisma.tenant.findUnique({ where: { slug: 'kopi-senja' } })) {
+    console.log('Data contoh Kopi Senja sudah ada, dilewati.');
+    return;
+  }
+  const tenant = await prisma.tenant.create({ data: { name: 'Kopi Senja', slug: 'kopi-senja', planId: plan.id } });
+  const outlet = await prisma.outlet.create({
+    data: { tenantId: tenant.id, code: 'KS', name: 'Kopi Senja Dago', address: 'Jl. Ir. H. Juanda No. 88, Bandung', phone: '0812-0000-0000', taxRate: 10, receiptFooter: 'Terima kasih, sampai jumpa lagi!' },
+  });
+  const pin = (p: string) => bcrypt.hash(p, 10);
+  await prisma.user.create({
+    data: { tenantId: tenant.id, name: 'Maya Sari', email: 'pemilik@kopisenja.test', passwordHash: await bcrypt.hash('pemilik123', 10), pinHash: await pin('0000'), role: 'OWNER' },
+  });
+  const rina = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Rina Putri', pinHash: await pin('1234'), role: 'CASHIER' } });
+  const dimas = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Dimas Arya', pinHash: await pin('5678'), role: 'CASHIER' } });
+
+  const catId: Record<string, string> = {};
+  for (const [i, [k, name, icon]] of CATS.entries()) {
+    catId[k] = (await prisma.category.create({ data: { tenantId: tenant.id, name, icon, sortOrder: i + 1 } })).id;
+  }
+  const prod: Record<string, { id: string; name: string; price: number }> = {};
+  for (const [i, m] of MENU.entries()) {
+    const p = await prisma.product.create({
+      data: { tenantId: tenant.id, categoryId: catId[m.cat], name: m.name, price: m.price, isFavorite: !!m.fav, soldOut: !!m.soldOut, sortOrder: i + 1 },
+    });
+    prod[m.k] = p;
+  }
+  const grp: Record<string, string> = {};
+  for (const [i, g] of GROUPS.entries()) {
+    grp[g.k] = (
+      await prisma.modifierGroup.create({
+        data: { tenantId: tenant.id, name: g.name, multi: g.multi, sortOrder: i + 1, options: { create: g.opts.map(([name, price], j) => ({ name, price, sortOrder: j })) } },
+      })
+    ).id;
+  }
+  for (const [k, gs] of Object.entries(ASSIGN)) {
+    await prisma.productModifierGroup.createMany({ data: gs.map((g, i) => ({ productId: prod[k].id, groupId: grp[g], sortOrder: i })) });
+  }
+
+  // 4. Transaksi contoh: kemarin (untuk perbandingan) dan hari ini, termasuk pesanan belum dibayar dan dibatalkan
+  type Line = [string, number, [string, string][]?, string?]; // kode menu, qty, opsi [grup, pilihan], catatan
+  const optPrice = (g: string, o: string) => GROUPS.find((x) => x.name === g)?.opts.find(([n]) => n === o)?.[1] ?? 0;
+  const counter: Record<string, number> = {};
+  const makeOrder = async (date: string, at: Date, type: 'DINE_IN' | 'TAKE_AWAY', items: Line[], status: 'PAID' | 'OPEN' | 'CANCELLED', cashierId: string, table?: string) => {
+    const lines = items.map(([k, qty, mods = [], note]) => {
+      const unitPrice = prod[k].price + mods.reduce((sum, [g, o]) => sum + optPrice(g, o), 0);
+      return {
+        productId: prod[k].id, name: prod[k].name, basePrice: prod[k].price, unitPrice, qty, total: unitPrice * qty, note: note ?? null,
+        modifiers: { create: mods.map(([groupName, name]) => ({ groupName, name, price: optPrice(groupName, name) })) },
+      };
+    });
+    const t = calcTotals(lines, outlet.taxRate);
+    const received = Math.ceil(t.total / 10000) * 10000;
+    counter[date] = (counter[date] ?? 0) + 1;
+    await prisma.order.create({
+      data: {
+        tenantId: tenant.id, outletId: outlet.id, no: `KS-${date.replace(/-/g, '')}-${String(counter[date]).padStart(4, '0')}`,
+        type, tableNo: type === 'DINE_IN' ? (table ?? '1') : null, status, taxRate: outlet.taxRate, ...t, cashierId, createdAt: at,
+        paidAt: status === 'PAID' ? at : null,
+        cancelledAt: status === 'CANCELLED' ? new Date(at.getTime() + 3 * 60000) : null,
+        cancelReason: status === 'CANCELLED' ? 'Pelanggan batal pesan' : null,
+        items: { create: lines },
+        payments: status === 'PAID' ? { create: { method: 'CASH', amount: t.total, received, change: received - t.total, createdAt: at } } : undefined,
+      },
+    });
+  };
+  const toLines = (items: [string, number][]): Line[] => items.map(([k, q]) => [k, q]);
+  const at = (date: string, hm: string) => {
+    const [h, m] = hm.split(':').map(Number);
+    return new Date(dayRange(date).start.getTime() + (h * 60 + m) * 60000);
+  };
+
+  // Kemarin: semua transaksi contoh + satu yang dibatalkan
+  const yesterday = addDays(localDate(), -1);
+  for (const [i, [hm, type, items]] of SAMPLE_TX.entries()) {
+    await makeOrder(yesterday, at(yesterday, hm), type, toLines(items), 'PAID', i % 2 ? dimas.id : rina.id, String((i % 9) + 1));
+  }
+  await makeOrder(yesterday, at(yesterday, '14:02'), 'TAKE_AWAY', [['k3', 1]], 'CANCELLED', rina.id);
+
+  // Hari ini: transaksi yang jamnya sudah lewat. Kalau seed dijalankan pagi sekali, tetap buat 4 transaksi
+  // beberapa menit sebelum sekarang supaya ringkasan hari ini tidak kosong.
+  const today = localDate();
+  const now = Date.now();
+  let todayTx = SAMPLE_TX.map(([hm, type, items], i) => ({ when: at(today, hm), type, items, i })).filter((x) => x.when.getTime() <= now);
+  if (todayTx.length < 4) {
+    todayTx = SAMPLE_TX.slice(0, 4).map(([, type, items], i) => ({ when: new Date(now - (4 - i) * 12 * 60000), type, items, i }));
+  }
+  for (const { when, type, items, i } of todayTx) {
+    await makeOrder(today, when, type, toLines(items), 'PAID', i < 6 ? rina.id : dimas.id, String((i % 9) + 1));
+  }
+  // Satu transaksi lunas dengan opsi, satu dibatalkan, dan dua pesanan belum dibayar (untuk tes "bayar nanti")
+  const recent = (min: number) => new Date(now - min * 60000);
+  await makeOrder(today, recent(9), 'DINE_IN', [['k3', 2, [['Ukuran', 'Large'], ['Gula', 'Less sugar'], ['Tambahan', 'Extra shot']]], ['m1', 1, [['Level pedas', 'Pedas'], ['Topping', 'Telur mata sapi']]]], 'PAID', rina.id, '4');
+  await makeOrder(today, recent(7), 'TAKE_AWAY', [['k2', 1]], 'CANCELLED', rina.id);
+  await makeOrder(today, recent(5), 'DINE_IN', [['k4', 2, [['Ukuran', 'Regular'], ['Es', 'Tanpa es (panas)']]], ['c1', 1, [], 'Saus dipisah']], 'OPEN', rina.id, '7');
+  await makeOrder(today, recent(2), 'TAKE_AWAY', [['n1', 1, [['Ukuran', 'Large'], ['Gula', 'No sugar']]]], 'OPEN', dimas.id);
+
+  console.log(`Data contoh dibuat: outlet ${outlet.name}, ${MENU.length} menu, ${counter[today]} pesanan hari ini (2 belum dibayar), ${counter[yesterday]} kemarin.`);
+}
+
+main()
+  .catch((e) => {
+    console.error(e);
+    process.exit(1);
+  })
+  .finally(() => prisma.$disconnect());

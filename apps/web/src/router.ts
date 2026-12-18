@@ -1,0 +1,56 @@
+import { createRouter, createWebHistory } from 'vue-router';
+import { tokens } from './lib/api';
+import { useSession } from './stores/session';
+
+// meta.menu = id menu navigasi; halaman hanya bisa dibuka jika menu itu ada di navigasi pengguna.
+const router = createRouter({
+  history: createWebHistory(),
+  routes: [
+    { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
+    { path: '/platform', name: 'platform', component: () => import('./views/PlatformView.vue') },
+    {
+      path: '/',
+      component: () => import('./layouts/AppShell.vue'),
+      children: [
+        { path: '', name: 'home', component: { render: () => null } },
+        { path: 'kasir', name: 'pos', component: () => import('./views/PosView.vue'), meta: { menu: 'pos' } },
+        { path: 'pesanan', name: 'orders', component: () => import('./views/OrdersView.vue'), meta: { menu: 'orders' } },
+        { path: 'ringkasan', name: 'summary', component: () => import('./views/SummaryView.vue'), meta: { menu: 'summary' } },
+        { path: 'menu', name: 'products', component: () => import('./views/ProductsView.vue'), meta: { menu: 'products' } },
+        { path: 'opsi-menu', name: 'optset', component: () => import('./views/OptionsView.vue'), meta: { menu: 'optset' } },
+        { path: 'pengaturan/navigasi', name: 'navset', component: () => import('./views/NavSettingsView.vue'), meta: { menu: 'navset' } },
+        { path: 'pengaturan/outlet', name: 'outlet', component: () => import('./views/OutletView.vue'), meta: { menu: 'outlet' } },
+        { path: 'segera/:id', name: 'soon', component: () => import('./views/ComingSoonView.vue') },
+      ],
+    },
+    { path: '/:pathMatch(.*)*', redirect: '/' },
+  ],
+});
+
+export const ROUTE_OF: Record<string, string> = {
+  pos: 'pos', orders: 'orders', summary: 'summary', products: 'products', optset: 'optset', navset: 'navset', outlet: 'outlet',
+};
+
+router.beforeEach(async (to) => {
+  if (to.meta.public) return true;
+  if (!tokens.session) return { name: 'login' };
+  const s = useSession();
+  if (!s.me) {
+    try {
+      await s.loadMe();
+    } catch {
+      s.logout();
+      return { name: 'login' };
+    }
+  }
+  if (s.me!.user.role === 'SUPER_ADMIN') return to.name === 'platform' ? true : { name: 'platform' };
+  if (to.name === 'platform') return { name: 'home' };
+  const menu = to.meta.menu as string | undefined;
+  if (to.name === 'home' || (menu && !s.canOpen(menu))) {
+    const first = s.firstScreen;
+    return ROUTE_OF[first] ? { name: ROUTE_OF[first] } : { name: 'soon', params: { id: first } };
+  }
+  return true;
+});
+
+export default router;
