@@ -14,12 +14,13 @@
     "db:seed": "npm run db:seed -w apps/api",
     "db:reset": "npm run db:reset -w apps/api",
     "test": "npm run test -w apps/api",
-    "db:setup": "npm run db:setup -w apps/api"
+    "db:setup": "npm run db:setup -w apps/api",
+    "cek": "node scripts/cek.mjs"
   },
   "devDependencies": {
     "concurrently": "^9.2.5"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.12"
   }
 }

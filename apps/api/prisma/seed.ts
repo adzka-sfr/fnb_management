@@ -9,7 +9,7 @@ import { PrismaClient } from '../src/generated/prisma/client';
 import { createAdapter } from '../src/prisma/prisma.service';
 import { FEATURES } from '../src/common/nav';
 import { calcTotals } from '../src/common/pricing';
-import { dayRange, localDate } from '../src/common/time';
+import { addDays, dayRange, localDate } from '../src/common/time';
 
 const prisma = new PrismaClient({ adapter: createAdapter() });
 
@@ -138,30 +138,65 @@ async function main() {
     await prisma.productModifierGroup.createMany({ data: gs.map((g, i) => ({ productId: prod[k].id, groupId: grp[g], sortOrder: i })) });
   }
 
-  // 4. Transaksi contoh hari ini (yang jamnya sudah lewat)
-  const today = localDate();
-  const { start } = dayRange(today);
-  const now = Date.now();
-  let n = 0;
-  for (const [i, [hm, type, items]] of SAMPLE_TX.entries()) {
-    const [h, m] = hm.split(':').map(Number);
-    const at = new Date(start.getTime() + (h * 60 + m) * 60000);
-    if (at.getTime() > now) continue;
-    n++;
-    const lines = items.map(([k, qty]) => ({ productId: prod[k].id, name: prod[k].name, basePrice: prod[k].price, unitPrice: prod[k].price, qty, total: prod[k].price * qty }));
+  // 4. Transaksi contoh: kemarin (untuk perbandingan) dan hari ini, termasuk pesanan belum dibayar dan dibatalkan
+  type Line = [string, number, [string, string][]?, string?]; // kode menu, qty, opsi [grup, pilihan], catatan
+  const optPrice = (g: string, o: string) => GROUPS.find((x) => x.name === g)?.opts.find(([n]) => n === o)?.[1] ?? 0;
+  const counter: Record<string, number> = {};
+  const makeOrder = async (date: string, at: Date, type: 'DINE_IN' | 'TAKE_AWAY', items: Line[], status: 'PAID' | 'OPEN' | 'CANCELLED', cashierId: string, table?: string) => {
+    const lines = items.map(([k, qty, mods = [], note]) => {
+      const unitPrice = prod[k].price + mods.reduce((sum, [g, o]) => sum + optPrice(g, o), 0);
+      return {
+        productId: prod[k].id, name: prod[k].name, basePrice: prod[k].price, unitPrice, qty, total: unitPrice * qty, note: note ?? null,
+        modifiers: { create: mods.map(([groupName, name]) => ({ groupName, name, price: optPrice(groupName, name) })) },
+      };
+    });
     const t = calcTotals(lines, outlet.taxRate);
     const received = Math.ceil(t.total / 10000) * 10000;
+    counter[date] = (counter[date] ?? 0) + 1;
     await prisma.order.create({
       data: {
-        tenantId: tenant.id, outletId: outlet.id, no: `KS-${today.replace(/-/g, '')}-${String(n).padStart(4, '0')}`,
-        type, tableNo: type === 'DINE_IN' ? String((i % 9) + 1) : null, status: 'PAID', taxRate: outlet.taxRate, ...t,
-        cashierId: i < 6 ? rina.id : dimas.id, createdAt: at, paidAt: at,
+        tenantId: tenant.id, outletId: outlet.id, no: `KS-${date.replace(/-/g, '')}-${String(counter[date]).padStart(4, '0')}`,
+        type, tableNo: type === 'DINE_IN' ? (table ?? '1') : null, status, taxRate: outlet.taxRate, ...t, cashierId, createdAt: at,
+        paidAt: status === 'PAID' ? at : null,
+        cancelledAt: status === 'CANCELLED' ? new Date(at.getTime() + 3 * 60000) : null,
+        cancelReason: status === 'CANCELLED' ? 'Pelanggan batal pesan' : null,
         items: { create: lines },
-        payments: { create: { method: 'CASH', amount: t.total, received, change: received - t.total, createdAt: at } },
+        payments: status === 'PAID' ? { create: { method: 'CASH', amount: t.total, received, change: received - t.total, createdAt: at } } : undefined,
       },
     });
+  };
+  const toLines = (items: [string, number][]): Line[] => items.map(([k, q]) => [k, q]);
+  const at = (date: string, hm: string) => {
+    const [h, m] = hm.split(':').map(Number);
+    return new Date(dayRange(date).start.getTime() + (h * 60 + m) * 60000);
+  };
+
+  // Kemarin: semua transaksi contoh + satu yang dibatalkan
+  const yesterday = addDays(localDate(), -1);
+  for (const [i, [hm, type, items]] of SAMPLE_TX.entries()) {
+    await makeOrder(yesterday, at(yesterday, hm), type, toLines(items), 'PAID', i % 2 ? dimas.id : rina.id, String((i % 9) + 1));
   }
-  console.log(`Data contoh dibuat: outlet ${outlet.name}, ${MENU.length} menu, ${n} transaksi hari ini.`);
+  await makeOrder(yesterday, at(yesterday, '14:02'), 'TAKE_AWAY', [['k3', 1]], 'CANCELLED', rina.id);
+
+  // Hari ini: transaksi yang jamnya sudah lewat. Kalau seed dijalankan pagi sekali, tetap buat 4 transaksi
+  // beberapa menit sebelum sekarang supaya ringkasan hari ini tidak kosong.
+  const today = localDate();
+  const now = Date.now();
+  let todayTx = SAMPLE_TX.map(([hm, type, items], i) => ({ when: at(today, hm), type, items, i })).filter((x) => x.when.getTime() <= now);
+  if (todayTx.length < 4) {
+    todayTx = SAMPLE_TX.slice(0, 4).map(([, type, items], i) => ({ when: new Date(now - (4 - i) * 12 * 60000), type, items, i }));
+  }
+  for (const { when, type, items, i } of todayTx) {
+    await makeOrder(today, when, type, toLines(items), 'PAID', i < 6 ? rina.id : dimas.id, String((i % 9) + 1));
+  }
+  // Satu transaksi lunas dengan opsi, satu dibatalkan, dan dua pesanan belum dibayar (untuk tes "bayar nanti")
+  const recent = (min: number) => new Date(now - min * 60000);
+  await makeOrder(today, recent(9), 'DINE_IN', [['k3', 2, [['Ukuran', 'Large'], ['Gula', 'Less sugar'], ['Tambahan', 'Extra shot']]], ['m1', 1, [['Level pedas', 'Pedas'], ['Topping', 'Telur mata sapi']]]], 'PAID', rina.id, '4');
+  await makeOrder(today, recent(7), 'TAKE_AWAY', [['k2', 1]], 'CANCELLED', rina.id);
+  await makeOrder(today, recent(5), 'DINE_IN', [['k4', 2, [['Ukuran', 'Regular'], ['Es', 'Tanpa es (panas)']]], ['c1', 1, [], 'Saus dipisah']], 'OPEN', rina.id, '7');
+  await makeOrder(today, recent(2), 'TAKE_AWAY', [['n1', 1, [['Ukuran', 'Large'], ['Gula', 'No sugar']]]], 'OPEN', dimas.id);
+
+  console.log(`Data contoh dibuat: outlet ${outlet.name}, ${MENU.length} menu, ${counter[today]} pesanan hari ini (2 belum dibayar), ${counter[yesterday]} kemarin.`);
 }
 
 main()

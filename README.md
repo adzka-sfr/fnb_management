@@ -44,11 +44,14 @@ Yang dibutuhkan:
     ```
     (Hak `*.*` dibutuhkan Prisma saat `migrate dev` untuk membuat database bayangan sementara.)
 
-Langkah:
+ - **XAMPP** di Mac juga bisa: Start "MySQL Database" di manager-osx, lalu `DATABASE_URL="mysql://root@127.0.0.1:3306/fnb"`.
+
+Langkah (panduan lengkap untuk Mac dan checklist tes ada di [docs/PENGUJIAN.md](docs/PENGUJIAN.md)):
 
 ```bash
 npm install
 cp apps/api/.env.example apps/api/.env   # sesuaikan DATABASE_URL bila perlu
+npm run cek                              # cek Node, .env, dan koneksi database
 npm run db:setup                         # buat tabel + isi data contoh
 npm run dev                              # API di :3000, web di :5173
 ```
@@ -68,6 +71,8 @@ Perangkat baru selalu dimulai dari **login pemilik dengan email**. Setelah itu p
 
 ## Skenario uji Tahap 1
 
+Checklist lengkap: [docs/PENGUJIAN.md](docs/PENGUJIAN.md).
+
 1. Masuk sebagai pemilik, buka **Menu & harga > Daftar menu**, tambah kategori dan menu dengan foto dan harga.
 2. Keluar, masuk sebagai kasir Rina dengan PIN, pilih menu, ubah jumlah, pilih dine-in (isi meja) atau take away.
 3. Pilih menu yang punya opsi (mis. Kopi Susu Gula Aren), atur ukuran/gula/es/tambahan dan catatan.
@@ -82,6 +87,7 @@ Perangkat baru selalu dimulai dari **login pemilik dengan email**. Setelah itu p
 
 | Perintah | Fungsi |
 | --- | --- |
+| `npm run cek` | Cek kesiapan: versi Node, file .env, koneksi database, migrasi |
 | `npm run dev` | Jalankan API dan web sekaligus (mode pengembangan) |
 | `npm run build` | Build web lalu API untuk produksi |
 | `npm start` | Jalankan hasil build (API + web di satu port) |
