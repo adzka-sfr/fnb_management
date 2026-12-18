@@ -11,7 +11,8 @@
     "db:seed": "prisma db seed",
     "db:reset": "prisma migrate reset --force && prisma db seed",
     "test": "nest build && node --test test/api.test.mjs",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "db:setup": "prisma migrate deploy && prisma db seed"
   },
   "dependencies": {
     "@nestjs/common": "^12.7.3",

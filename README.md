@@ -49,7 +49,7 @@ Langkah:
 ```bash
 npm install
 cp apps/api/.env.example apps/api/.env   # sesuaikan DATABASE_URL bila perlu
-npm run db:reset                         # buat tabel + isi data contoh
+npm run db:setup                         # buat tabel + isi data contoh
 npm run dev                              # API di :3000, web di :5173
 ```
 
@@ -87,6 +87,7 @@ Perangkat baru selalu dimulai dari **login pemilik dengan email**. Setelah itu p
 | `npm start` | Jalankan hasil build (API + web di satu port) |
 | `npm run db:migrate` | Buat migrasi baru setelah mengubah `apps/api/prisma/schema.prisma` |
 | `npm run db:deploy` | Terapkan migrasi di server produksi (tanpa menghapus data) |
+| `npm run db:setup` | Buat tabel lalu isi data contoh (pertama kali) |
 | `npm run db:seed` | Isi data contoh (aman diulang) |
 | `npm run db:reset` | Hapus semua data, buat ulang tabel, isi data contoh |
 | `npm test` | Uji API otomatis (butuh database berisi data contoh) |
