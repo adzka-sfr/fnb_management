@@ -255,3 +255,32 @@ test('desain struk dan profil keamanan pemilik', async () => {
   await call('/settings/profile', { token: owner, method: 'PUT', body: { name: prof.data.name, idleMinutes: prof.data.idleMinutes } });
   assert.equal((await call('/settings/profile/password', { token: owner, method: 'PUT', body: { current: 'salah', next: 'abcdefgh1' } })).status, 401);
 });
+
+test('pemilik mengelola meja dan kasir hanya bisa memakai meja dari daftar', async () => {
+  const list = await call('/tables', { token: kasir });
+  assert.equal(list.status, 200);
+  assert.ok(list.data.length >= 10, 'meja contoh ada');
+  assert.equal((await call('/tables', { token: kasir, body: { name: 'X1' } })).status, 403);
+  const t = await call('/tables', { token: owner, body: { name: 'VIP1', area: 'Lantai 2', seats: 6 } });
+  assert.equal(t.status, 201, JSON.stringify(t.data));
+  assert.equal((await call('/tables', { token: owner, body: { name: 'VIP1' } })).status, 400, 'nomor ganda ditolak');
+  const r = await call('/tables/range', { token: owner, body: { prefix: 'T', from: 1, to: 3, area: 'Teras' } });
+  assert.equal(r.data.created, 3);
+  const r2 = await call('/tables/range', { token: owner, body: { prefix: 'T', from: 2, to: 4 } });
+  assert.deepEqual([r2.data.created, r2.data.skipped], [1, 2]);
+
+  const cat = (await call('/catalog', { token: kasir })).data;
+  const esp = cat.products.find((p) => p.name === 'Espresso');
+  const bad = await call('/orders', { token: kasir, body: { type: 'DINE_IN', tableNo: '99', items: [{ productId: esp.id, qty: 1 }] } });
+  assert.equal(bad.status, 400, 'meja di luar daftar ditolak');
+  const ok = await call('/orders', { token: kasir, body: { type: 'DINE_IN', tableNo: 'VIP1', items: [{ productId: esp.id, qty: 1 }] } });
+  assert.equal(ok.status, 201);
+  const after = (await call('/tables', { token: kasir })).data.find((x) => x.name === 'VIP1');
+  assert.equal(after.openOrders, 1, 'meja terisi terlihat');
+  await call(`/orders/${ok.data.id}/cancel`, { token: kasir, body: { reason: 'tes meja' } });
+
+  await call(`/tables/${t.data.id}`, { token: owner, method: 'PATCH', body: { active: false } });
+  assert.equal((await call('/orders', { token: kasir, body: { type: 'DINE_IN', tableNo: 'VIP1', items: [{ productId: esp.id, qty: 1 }] } })).status, 400, 'meja nonaktif ditolak');
+  const extra = (await call('/tables', { token: owner })).data.filter((x) => x.name === 'VIP1' || x.name.startsWith('T'));
+  for (const x of extra) assert.equal((await call(`/tables/${x.id}`, { token: owner, method: 'DELETE' })).status, 200);
+});

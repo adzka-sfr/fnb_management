@@ -16,6 +16,7 @@ Saat produksi, backend juga menyajikan hasil build frontend, jadi cukup **satu a
 - Kelola kategori, menu, harga, foto (dipotong persegi), Signature, dan tandai stok habis; pilih banyak menu sekaligus atau seret ke kategori
 - Stok menu: berkurang saat terjual, kembali saat batal, tampil di tiap menu kasir
 - Grup opsi menu (ukuran, gula, es, tambahan berbayar) yang dipasang ke banyak menu sekaligus
+- Meja: pemilik membuat daftar meja per area; kasir memilih meja (meja terisi ditandai)
 - Layar dapur: antrean pesanan hari ini dan tombol selesai
 - Desain struk: kertas 58/80 mm, logo, teks, dan isi struk dengan pratinjau langsung
 - Kasir: kategori vertikal + pencarian, keranjang, dine-in (nomor meja) atau take away, catatan per item, bayar tunai dengan nominal cepat dan kembalian, struk di layar dan cetak lewat browser, simpan pesanan untuk dibayar nanti

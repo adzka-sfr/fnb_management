@@ -36,7 +36,7 @@ npm run dev
 
 Buka **http://localhost:5173**. Dari HP di Wi-Fi yang sama: buat link di **Pengaturan › Perangkat** lalu pindai QR-nya.
 
-Data contoh: 12 kategori, 38 menu (7 dengan stok), 6 grup opsi, akun pemilik + 2 kasir + 1 dapur, transaksi kemarin dan hari ini (termasuk 2 pesanan belum dibayar dan 1 dibatalkan). Untuk mengulang dari awal: `npm run db:reset` (menghapus semua data).
+Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pemilik + 2 kasir + 1 dapur, transaksi kemarin dan hari ini (termasuk 2 pesanan belum dibayar dan 1 dibatalkan). Untuk mengulang dari awal: `npm run db:reset` (menghapus semua data).
 
 ## 3. Akun
 
@@ -75,6 +75,14 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 6 grup opsi, akun pemilik + 2
 - [ ] Bayar tunai: nominal cepat, uang kurang ditolak, kembalian benar (subtotal + pajak 10%)
 - [ ] Struk tampil sesuai Desain struk; tombol cetak membuka dialog cetak
 - [ ] "Simpan pesanan, bayar nanti": angka di lonceng notifikasi **langsung** bertambah
+
+**Meja** *(baru: menu Meja, khusus pemilik)*
+- [ ] Data contoh punya meja 1 sampai 6 (Indoor) dan 7 sampai 10 (Teras)
+- [ ] Tambah satu meja (mis. VIP1, area Lantai 2, 6 kursi), ubah, nonaktifkan, dan hapus
+- [ ] "Banyak meja": buat mis. T1 sampai T5 sekaligus; nomor yang sudah ada dilewati
+- [ ] Ubah urutan meja dengan panah
+- [ ] Di kasir, dine-in tidak lagi mengetik nomor: tombol **Pilih meja** membuka daftar meja per area; meja yang ada pesanan belum dibayar ditandai kuning "Terisi"
+- [ ] Meja nonaktif tidak muncul di kasir; kalau daftar meja dikosongkan, kasir kembali mengetik nomor meja
 
 **Stok menu** *(baru: Inventori › Stok menu)*
 - [ ] Filter Semua / Dilacak / Menipis / Habis

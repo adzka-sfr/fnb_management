@@ -7,7 +7,7 @@ import ReceiptDialog from '../components/ReceiptDialog.vue';
 import Sheet from '../components/Sheet.vue';
 import { api } from '../lib/api';
 import { initials, rp, uuidv7 } from '../lib/format';
-import type { Order, Product } from '../lib/types';
+import type { DiningTable, Order, Product } from '../lib/types';
 import { useCatalog } from '../stores/catalog';
 import { useCart, type CartLine } from '../stores/cart';
 import { useSession } from '../stores/session';
@@ -31,7 +31,33 @@ const cartOpen = ref(false);
 const showCatSheet = ref(false);
 let mutationId = uuidv7(); // kunci idempoten: klik ganda tidak membuat transaksi ganda
 
-onMounted(() => catalog.load());
+// Daftar meja dari pemilik. Kalau kosong, kasir mengetik nomor meja sendiri.
+const tables = ref<DiningTable[]>([]);
+const showTables = ref(false);
+async function loadTables() {
+  try {
+    tables.value = (await api<DiningTable[]>('/tables')).filter((t) => t.active);
+  } catch {
+    tables.value = [];
+  }
+}
+const tableAreas = computed(() => {
+  const map = new Map<string, DiningTable[]>();
+  for (const t of tables.value) map.set(t.area || 'Meja', [...(map.get(t.area || 'Meja') ?? []), t]);
+  return [...map.entries()].map(([name, items]) => ({ name, items }));
+});
+function pickTable(t: DiningTable) {
+  cart.tableNo = t.name;
+  showTables.value = false;
+}
+function openTables() {
+  loadTables();
+  showTables.value = true;
+}
+onMounted(() => {
+  catalog.load();
+  loadTables();
+});
 
 const products = computed(() => catalog.data.products);
 const catDefs = computed(() => {
@@ -88,8 +114,9 @@ const hasOpts = (p: Product) => p.groupIds.some((id) => catalog.groupById.get(id
 
 function openPay() {
   if (cart.orderType === 'DINE_IN' && !cart.tableNo.trim()) {
-    toast.err('Isi nomor meja dulu untuk pesanan dine-in');
+    toast.err(tables.value.length ? 'Pilih meja dulu untuk pesanan dine-in' : 'Isi nomor meja dulu untuk pesanan dine-in');
     cartOpen.value = true;
+    if (tables.value.length) showTables.value = true;
     return;
   }
   showPay.value = true;
@@ -114,9 +141,11 @@ async function submit(received?: number) {
     receipt.value = order;
     catalog.load(); // perbarui "Terlaris hari ini" dan stok
     notif.refresh(); // pesanan "bayar nanti" langsung muncul di lonceng
+    loadTables(); // status meja terisi
   } catch (e) {
     toast.err((e as Error).message);
     if (/habis|stok|tidak tersedia|tidak valid/i.test((e as Error).message)) catalog.load();
+    if (/meja/i.test((e as Error).message)) loadTables();
   } finally {
     paying.value = false;
   }
@@ -200,7 +229,13 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
         <div role="radiogroup" aria-label="Jenis pesanan" style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px">
           <button v-for="t in (['DINE_IN', 'TAKE_AWAY'] as const)" :key="t" role="radio" :aria-checked="cart.orderType === t" :style="{ minHeight: '40px', borderRadius: '9px', border: 0, fontWeight: 600, background: cart.orderType === t ? 'var(--surface)' : 'transparent', color: cart.orderType === t ? 'var(--text)' : 'var(--muted)', boxShadow: cart.orderType === t ? '0 1px 3px rgba(0,0,0,.12)' : 'none' }" @click="cart.orderType = t">{{ t === 'DINE_IN' ? 'Dine-in' : 'Take away' }}</button>
         </div>
-        <label v-if="cart.orderType === 'DINE_IN'" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
+        <div v-if="cart.orderType === 'DINE_IN' && tables.length" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
+          Meja
+          <button class="press num" :style="{ minWidth: '120px', minHeight: '44px', padding: '0 14px', borderRadius: '10px', border: '1.5px solid ' + (cart.tableNo ? 'var(--accent)' : 'var(--border)'), background: cart.tableNo ? 'var(--accent-soft)' : 'var(--surface)', color: cart.tableNo ? 'var(--accent-text)' : 'var(--text)', fontWeight: 700, fontSize: '15px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }" @click="openTables">
+            <Icon name="tables" :size="16" />{{ cart.tableNo ? 'Meja ' + cart.tableNo : 'Pilih meja' }}
+          </button>
+        </div>
+        <label v-else-if="cart.orderType === 'DINE_IN'" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
           Nomor meja
           <input v-model="cart.tableNo" inputmode="numeric" maxlength="10" class="num" style="width: 88px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); text-align: center; font-weight: 700; font-size: 16px" />
         </label>
@@ -249,6 +284,27 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
         <span class="cat-tile" :style="{ background: isCur(c.id) ? 'var(--accent)' : 'var(--surface-2)', color: isCur(c.id) ? 'var(--on-accent)' : 'var(--muted)' }"><Icon :name="c.icon" :size="17" /></span>
         <span style="flex: 1; min-width: 0">{{ c.label }}</span><span class="num" style="font-size: 12px; color: var(--muted)">{{ c.items.length }}</span>
       </button>
+    </div>
+  </Sheet>
+  <Sheet v-if="showTables" title="Pilih meja" subtitle="Meja kuning sedang terisi (ada pesanan belum dibayar)" :width="560" :z="62" @close="showTables = false">
+    <div style="display: flex; flex-direction: column; gap: 14px">
+      <section v-for="a in tableAreas" :key="a.name" style="display: flex; flex-direction: column; gap: 8px">
+        <h3 style="margin: 0; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted)">{{ a.name }}</h3>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px">
+          <button
+            v-for="t in a.items"
+            :key="t.id"
+            class="press num"
+            :aria-pressed="cart.tableNo === t.name"
+            :aria-label="'Meja ' + t.name + (t.openOrders ? ', terisi' : '')"
+            :style="{ minHeight: '68px', borderRadius: '14px', border: '2px solid ' + (cart.tableNo === t.name ? 'var(--accent)' : t.openOrders ? 'var(--warn)' : 'var(--border)'), background: cart.tableNo === t.name ? 'var(--accent)' : t.openOrders ? 'color-mix(in srgb, var(--warn) 12%, var(--surface))' : 'var(--surface)', color: cart.tableNo === t.name ? 'var(--on-accent)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' }"
+            @click="pickTable(t)"
+          >
+            <span style="font-size: 20px; font-weight: 800">{{ t.name }}</span>
+            <span style="font-size: 11px; font-weight: 600; opacity: 0.85">{{ t.openOrders ? 'Terisi' : t.seats ? t.seats + ' kursi' : 'Kosong' }}</span>
+          </button>
+        </div>
+      </section>
     </div>
   </Sheet>
   <OptionDialog v-if="optFor" :product="optFor" @close="optFor = null" @add="addFromDialog" />

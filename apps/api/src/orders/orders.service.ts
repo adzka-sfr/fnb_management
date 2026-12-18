@@ -118,6 +118,13 @@ export class OrdersService {
     }
     if (input.type === 'DINE_IN' && !input.tableNo?.trim()) throw new BadRequestException('Isi nomor meja untuk dine-in');
     const outlet = await this.prisma.outlet.findUniqueOrThrow({ where: { id: u.oid! } });
+    if (input.type === 'DINE_IN') {
+      // kalau pemilik sudah membuat daftar meja, nomor meja harus salah satu meja aktif
+      const tables = await this.prisma.diningTable.findMany({ where: { outletId: outlet.id, deletedAt: null, active: true }, select: { name: true } });
+      if (tables.length && !tables.some((t) => t.name === input.tableNo!.trim())) {
+        throw new BadRequestException(`Meja ${input.tableNo!.trim()} tidak ada di daftar meja. Pilih meja dari daftar.`);
+      }
+    }
     const lines = await this.buildItems(u.tid!, input.items);
     const totals = calcTotals(lines, outlet.taxRate);
     if (input.payment && input.payment.received < totals.total) throw new BadRequestException('Uang diterima kurang dari total');

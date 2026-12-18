@@ -110,6 +110,7 @@ async function main() {
   const outlet = await prisma.outlet.create({
     data: { tenantId: tenant.id, code: 'KS', name: 'Kopi Senja Dago', address: 'Jl. Ir. H. Juanda No. 88, Bandung', phone: '0812-0000-0000', taxRate: 10, receiptFooter: 'Terima kasih, sampai jumpa lagi!' },
   });
+  await seedTables(outlet.id);
   const pin = (p: string) => bcrypt.hash(p, 10);
   await prisma.user.create({
     // pemilik masuk dengan email + kata sandi saja (tanpa PIN)
@@ -204,8 +205,17 @@ async function main() {
 }
 
 /** Data contoh lama (sebelum catatan uji Tahap 1): tambah akun dapur, hapus PIN pemilik, isi stok contoh. Aman diulang. */
+/** Meja contoh: 1-6 Indoor, 7-10 Teras. Dilewati kalau outlet sudah punya meja. */
+async function seedTables(outletId: string) {
+  if (await prisma.diningTable.count({ where: { outletId } })) return;
+  await prisma.diningTable.createMany({
+    data: Array.from({ length: 10 }, (_, i) => ({ outletId, name: String(i + 1), area: i < 6 ? 'Indoor' : 'Teras', seats: i < 6 ? 4 : 2, sortOrder: i + 1 })),
+  });
+}
+
 async function upgradeExisting(tenantId: string) {
   const outlet = await prisma.outlet.findFirst({ where: { tenantId }, orderBy: { createdAt: 'asc' } });
+  if (outlet) await seedTables(outlet.id);
   if (!(await prisma.user.findFirst({ where: { tenantId, role: 'KITCHEN' } }))) {
     await prisma.user.create({ data: { tenantId, outletId: outlet?.id, name: 'Bayu Dapur', pinHash: await bcrypt.hash('2468', 10), role: 'KITCHEN' } });
   }

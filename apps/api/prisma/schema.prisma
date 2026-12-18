@@ -79,6 +79,7 @@ model Outlet {
   orders           Order[]
   featureOverrides OutletFeature[]
   devices          Device[]
+  tables           DiningTable[]
 
   @@unique([tenantId, code])
 }
@@ -257,6 +258,24 @@ model Payment {
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId])
+}
+
+// Meja per outlet, dibuat pemilik. Kasir memilih meja dari daftar ini untuk pesanan dine-in.
+model DiningTable {
+  id        String    @id @default(uuid(7)) @db.Char(36)
+  outletId  String    @db.Char(36)
+  name      String    @db.VarChar(10) // nomor/nama meja, disalin ke Order.tableNo
+  area      String?   @db.VarChar(40) // mis. Indoor, Teras, Lantai 2
+  seats     Int?
+  active    Boolean   @default(true)
+  sortOrder Int       @default(0)
+  deletedAt DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  outlet Outlet @relation(fields: [outletId], references: [id])
+
+  @@index([outletId, sortOrder])
 }
 
 // Perangkat (tablet/HP/laptop) yang terdaftar ke satu outlet.

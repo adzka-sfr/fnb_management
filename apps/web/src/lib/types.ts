@@ -27,3 +27,4 @@ export interface Order {
   cashier: string; outlet: { name: string; address: string | null; phone: string | null; receiptFooter: string | null; code: string };
   payment: { method: string; received: number; change: number } | null; itemCount: number; items: OrderItem[];
 }
+export interface DiningTable { id: string; name: string; area: string | null; seats: number | null; active: boolean; sortOrder: number; openOrders: number; openTotal: number }
