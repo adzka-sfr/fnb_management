@@ -38,4 +38,92 @@ export class SettingsService {
   async getTheme(tenantId: string): Promise<Theme> {
     return normalizeTheme(await this.get<Theme>(tenantId, 'theme'));
   }
+
+  async getSecurity(tenantId: string): Promise<Security> {
+    return normalizeSecurity(await this.get<Security>(tenantId, 'security'));
+  }
+
+  async getReceipt(tenantId: string): Promise<ReceiptDesign> {
+    const saved = await this.get<ReceiptDesign>(tenantId, 'receipt');
+    if (saved) return normalizeReceipt(saved);
+    // belum pernah didesain: pakai pesan struk lama dari Info outlet
+    const outlet = await this.prisma.outlet.findFirst({ where: { tenantId }, orderBy: { createdAt: 'asc' }, select: { receiptFooter: true } });
+    return normalizeReceipt(null, outlet?.receiptFooter);
+  }
+}
+
+// ===== Keamanan: keluar otomatis saat perangkat tidak dipakai =====
+export interface Security {
+  idleMinutes: number; // 0 = mati
+}
+export const DEFAULT_SECURITY: Security = { idleMinutes: 15 };
+export function normalizeSecurity(raw: Partial<Security> | null | undefined): Security {
+  const n = Number(raw?.idleMinutes ?? DEFAULT_SECURITY.idleMinutes);
+  return { idleMinutes: Number.isFinite(n) ? Math.min(480, Math.max(0, Math.round(n))) : DEFAULT_SECURITY.idleMinutes };
+}
+
+// ===== Desain struk =====
+export interface ReceiptDesign {
+  paper: '58' | '80';
+  font: 'mono' | 'sans';
+  fontSize: 'sm' | 'md' | 'lg';
+  align: 'center' | 'left';
+  showLogo: boolean;
+  logoUrl: string | null;
+  showName: boolean;
+  headerNote: string; // baris tambahan di bawah nama, mis. Instagram atau WiFi
+  showAddress: boolean;
+  showPhone: boolean;
+  showOrderNo: boolean;
+  showDateTime: boolean;
+  showCashier: boolean;
+  showOrderType: boolean;
+  showModifiers: boolean;
+  showNotes: boolean;
+  showPayment: boolean;
+  footer: string;
+}
+export const DEFAULT_RECEIPT: ReceiptDesign = {
+  paper: '58',
+  font: 'mono',
+  fontSize: 'md',
+  align: 'center',
+  showLogo: false,
+  logoUrl: null,
+  showName: true,
+  headerNote: '',
+  showAddress: true,
+  showPhone: true,
+  showOrderNo: true,
+  showDateTime: true,
+  showCashier: true,
+  showOrderType: true,
+  showModifiers: true,
+  showNotes: true,
+  showPayment: true,
+  footer: 'Terima kasih, sampai jumpa lagi!',
+};
+export function normalizeReceipt(raw: Partial<ReceiptDesign> | null | undefined, fallbackFooter?: string | null): ReceiptDesign {
+  const r = { ...DEFAULT_RECEIPT, ...(fallbackFooter ? { footer: fallbackFooter } : {}), ...(raw ?? {}) };
+  const bool = (k: keyof ReceiptDesign) => (typeof r[k] === 'boolean' ? (r[k] as boolean) : (DEFAULT_RECEIPT[k] as boolean));
+  return {
+    paper: r.paper === '80' ? '80' : '58',
+    font: r.font === 'sans' ? 'sans' : 'mono',
+    fontSize: ['sm', 'md', 'lg'].includes(r.fontSize) ? r.fontSize : 'md',
+    align: r.align === 'left' ? 'left' : 'center',
+    showLogo: bool('showLogo'),
+    logoUrl: typeof r.logoUrl === 'string' && r.logoUrl.startsWith('/uploads/') ? r.logoUrl : null,
+    showName: bool('showName'),
+    headerNote: String(r.headerNote ?? '').slice(0, 200),
+    showAddress: bool('showAddress'),
+    showPhone: bool('showPhone'),
+    showOrderNo: bool('showOrderNo'),
+    showDateTime: bool('showDateTime'),
+    showCashier: bool('showCashier'),
+    showOrderType: bool('showOrderType'),
+    showModifiers: bool('showModifiers'),
+    showNotes: bool('showNotes'),
+    showPayment: bool('showPayment'),
+    footer: String(r.footer ?? '').slice(0, 255),
+  };
 }

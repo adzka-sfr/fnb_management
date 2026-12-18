@@ -2,13 +2,13 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
-import ThemePanel from '../components/ThemePanel.vue';
-import { api } from '../lib/api';
 import { clock, longDate, rp } from '../lib/format';
-import type { NavItem, Order } from '../lib/types';
+import type { NavItem } from '../lib/types';
 import { ROUTE_OF } from '../router';
 import { useSession } from '../stores/session';
 import { useCart } from '../stores/cart';
+import { useNotif } from '../stores/notif';
+import { useToast } from '../stores/toast';
 
 const s = useSession();
 const cart = useCart();
@@ -18,7 +18,6 @@ const router = useRouter();
 const wide = ref(localStorage.getItem('fnb.railWide') === '1');
 watch(wide, (v) => localStorage.setItem('fnb.railWide', v ? '1' : '0'));
 const openGroups = ref<Record<string, boolean>>({ settings: true, catalog: true, inventory: true });
-const showTheme = ref(false);
 const showMore = ref(false);
 const showNotif = ref(false);
 const now = ref(new Date());
@@ -27,16 +26,12 @@ onBeforeUnmount(() => clearInterval(timer));
 
 const current = computed(() => (route.meta.menu as string | undefined) ?? (route.params.id as string | undefined) ?? '');
 const first = computed(() => s.me!.user.name.split(' ')[0]);
-const roleLabel = computed(() => (s.me!.user.role === 'OWNER' ? 'Pemilik' : 'Kasir'));
+const roleLabel = computed(() => ({ OWNER: 'Pemilik', CASHIER: 'Kasir', KITCHEN: 'Dapur', SUPER_ADMIN: 'Admin' })[s.me!.user.role]);
 const brand = computed(() => (s.me?.outlet?.name ?? 'Kasir').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase());
 
 function go(id: string) {
   showMore.value = false;
   showNotif.value = false;
-  if (id === 'theme') {
-    showTheme.value = true;
-    return;
-  }
   router.push(ROUTE_OF[id] ? { name: ROUTE_OF[id] } : { name: 'soon', params: { id } });
 }
 function clickTop(m: NavItem) {
@@ -65,25 +60,46 @@ const sheetSections = computed(() => {
 });
 const moreOn = computed(() => showMore.value || !s.me!.bottom.includes(current.value));
 
-// Notifikasi Tahap 1: pesanan yang belum dibayar hari ini
-const openOrders = ref<Order[]>([]);
-async function loadNotif() {
-  if (!s.canOpen('orders')) return;
-  try {
-    openOrders.value = (await api<{ orders: Order[] }>('/orders?status=OPEN')).orders;
-  } catch {
-    /* abaikan */
-  }
-}
-watch(() => route.fullPath, loadNotif, { immediate: true });
-const notifTimer = setInterval(loadNotif, 60000);
+// Notifikasi: pesanan belum dibayar hari ini + akun terkunci (pemilik). Diperbarui langsung setelah transaksi.
+const notif = useNotif();
+const toast = useToast();
+const showBell = computed(() => s.canOpen('orders') || s.canOpen('accounts'));
+const notifCount = computed(() => notif.openOrders.length + notif.lockedStaff.length);
+watch(() => route.fullPath, () => showBell.value && notif.refresh(), { immediate: true });
+const notifTimer = setInterval(() => showBell.value && notif.refresh(), 20000);
 onBeforeUnmount(() => clearInterval(notifTimer));
+const minsLeft = (iso: string) => Math.max(1, Math.ceil((new Date(iso).getTime() - Date.now()) / 60000));
 
 function logout() {
   cart.clear();
+  notif.clear();
   s.logout();
   router.replace({ name: 'login' });
 }
+
+// Keluar otomatis bila perangkat tidak dipakai (diatur pemilik di Profil & keamanan). Akun dapur tidak ikut,
+// karena layar dapur memang dibiarkan menyala tanpa disentuh.
+const idleMs = computed(() => (s.me?.user.role === 'KITCHEN' ? 0 : (s.me?.security?.idleMinutes ?? 0) * 60000));
+let lastActive = Date.now();
+const idleWarn = ref(0); // detik tersisa sebelum keluar; 0 = tidak tampil
+const markActive = () => {
+  lastActive = Date.now();
+  if (idleWarn.value) idleWarn.value = 0;
+};
+const ACT_EVENTS = ['pointerdown', 'keydown', 'wheel', 'touchstart', 'mousemove'] as const;
+ACT_EVENTS.forEach((e) => window.addEventListener(e, markActive, { passive: true }));
+const idleTimer = setInterval(() => {
+  if (!idleMs.value) return;
+  const left = idleMs.value - (Date.now() - lastActive);
+  if (left <= 0) {
+    toast.ok('Keluar otomatis karena perangkat tidak dipakai');
+    logout();
+  } else if (left <= 30000) idleWarn.value = Math.ceil(left / 1000);
+}, 1000);
+onBeforeUnmount(() => {
+  clearInterval(idleTimer);
+  ACT_EVENTS.forEach((e) => window.removeEventListener(e, markActive));
+});
 </script>
 
 <template>
@@ -110,7 +126,7 @@ function logout() {
           <svg v-if="m.kids" class="navchev" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" :style="{ transform: openGroups[m.id] ? 'rotate(90deg)' : 'none' }"><path d="M9 6l6 6-6 6" /></svg>
         </button>
         <div v-if="m.kids && wide && openGroups[m.id]" style="display: flex; flex-direction: column; gap: 2px; width: 100%; flex: none">
-          <button v-for="k in m.kids" :key="k.id" class="navkid" :aria-current="current === k.id ? 'page' : undefined" :style="act(current === k.id || (k.id === 'theme' && showTheme))" @click="go(k.id)">{{ k.label }}</button>
+          <button v-for="k in m.kids" :key="k.id" class="navkid" :aria-current="current === k.id ? 'page' : undefined" :style="act(current === k.id)" @click="go(k.id)">{{ k.label }}</button>
         </div>
       </template>
     </nav>
@@ -124,28 +140,35 @@ function logout() {
         </div>
         <div style="flex: 1" />
         <div class="hide-mobile num" style="font-size: 14px; color: var(--muted)">{{ longDate(now) }} · {{ clock(now) }}</div>
-        <div style="display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 999px; background: var(--surface-2); min-width: 0">
+        <component :is="s.canOpen('profile') ? 'button' : 'div'" :class="{ 'hov': s.canOpen('profile') }" :aria-label="s.canOpen('profile') ? 'Profil & keamanan' : undefined" style="display: flex; align-items: center; gap: 8px; padding: 4px 12px 4px 4px; border-radius: 999px; background: var(--surface-2); min-width: 0; border: 1px solid transparent; text-align: left" @click="s.canOpen('profile') && go('profile')">
           <span style="width: 34px; height: 34px; border-radius: 999px; background: var(--accent); color: var(--on-accent); display: grid; place-items: center; font-weight: 700; font-size: 13px; flex: none">{{ s.me!.user.initials }}</span>
           <div style="line-height: 1.2; min-width: 0">
             <div class="hide-mobile" style="font-size: 11px; color: var(--muted)">Bertugas</div>
             <div style="font-weight: 600; font-size: 14px; white-space: nowrap">{{ first }} <span class="hide-mobile" style="font-weight: 500; color: var(--muted)">· {{ roleLabel }}</span></div>
           </div>
-        </div>
-        <div v-if="s.canOpen('orders')" style="position: relative">
-          <button class="icon-btn hov press" style="position: relative" :aria-label="'Notifikasi, ' + openOrders.length + ' baru'" :aria-expanded="showNotif" @click="showNotif = !showNotif">
+        </component>
+        <div v-if="showBell" style="position: relative">
+          <button class="icon-btn hov press" style="position: relative" :aria-label="'Notifikasi, ' + notifCount + ' baru'" :aria-expanded="showNotif" @click="showNotif = !showNotif; showNotif && notif.refresh()">
             <Icon name="bell" />
-            <span v-if="openOrders.length" class="num" style="position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center">{{ openOrders.length }}</span>
+            <span v-if="notifCount" class="num" style="position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center">{{ notifCount }}</span>
           </button>
-          <div v-if="showNotif" role="dialog" aria-label="Notifikasi" style="position: absolute; top: 52px; right: 0; z-index: 45; width: 340px; max-width: calc(100vw - 32px); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18); overflow: hidden">
+          <div v-if="showNotif" role="dialog" aria-label="Notifikasi" style="position: absolute; top: 52px; right: 0; z-index: 45; width: 340px; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18)">
             <div style="padding: 14px 16px; border-bottom: 1px solid var(--border); font-weight: 700">Notifikasi</div>
-            <button v-for="o in openOrders.slice(0, 6)" :key="o.id" style="width: 100%; text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent" @click="go('orders')">
+            <button v-for="l in notif.lockedStaff" :key="l.id" style="width: 100%; text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent" @click="go('accounts')">
+              <span style="width: 10px; height: 10px; border-radius: 999px; margin-top: 6px; flex: none; background: var(--danger)" />
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-weight: 600; font-size: 14px">{{ l.name }} terkunci (PIN salah)</span>
+                <span class="num" style="font-size: 13px; color: var(--muted)">Terbuka sendiri {{ minsLeft(l.pinLockedUntil) }} menit lagi · ketuk untuk buka kunci</span>
+              </span>
+            </button>
+            <button v-for="o in notif.openOrders.slice(0, 8)" :key="o.id" style="width: 100%; text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent" @click="go('orders')">
               <span style="width: 10px; height: 10px; border-radius: 999px; margin-top: 6px; flex: none; background: var(--warn)" />
               <span style="display: flex; flex-direction: column; gap: 2px">
                 <span style="font-weight: 600; font-size: 14px">{{ o.no }} belum dibayar</span>
                 <span class="num" style="font-size: 13px; color: var(--muted)">{{ o.type === 'DINE_IN' ? 'Meja ' + o.tableNo : 'Take away' }} · {{ rp(o.total) }}</span>
               </span>
             </button>
-            <div v-if="!openOrders.length" style="padding: 16px; font-size: 14px; color: var(--muted)">Belum ada notifikasi. Pesanan yang belum dibayar akan muncul di sini.</div>
+            <div v-if="!notifCount" style="padding: 16px; font-size: 14px; color: var(--muted)">Belum ada notifikasi. Pesanan yang belum dibayar akan muncul di sini.</div>
           </div>
         </div>
         <button class="icon-btn hov press" aria-label="Keluar" @click="logout"><Icon name="logout" /></button>
@@ -181,6 +204,8 @@ function logout() {
       </div>
     </Teleport>
 
-    <ThemePanel v-if="showTheme" @close="showTheme = false" />
+    <div v-if="idleWarn" role="alert" style="position: fixed; left: 50%; transform: translateX(-50%); bottom: 96px; z-index: 80; padding: 12px 18px; border-radius: 14px; background: var(--text); color: var(--surface); font-weight: 600; font-size: 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25)">
+      Tidak ada aktivitas. Keluar otomatis dalam <span class="num">{{ idleWarn }}</span> detik. Sentuh layar untuk tetap masuk.
+    </div>
   </div>
 </template>

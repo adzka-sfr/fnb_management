@@ -1,14 +1,23 @@
-import { BadRequestException, ForbiddenException, Injectable, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessService } from '../access/access.service';
 import { SettingsService } from '../settings/settings.service';
 import type { AuthUser } from '../common/auth-user';
-import type { Outlet, User } from '../generated/prisma/client';
+import type { Device, Outlet, User } from '../generated/prisma/client';
 
 const MAX_PIN_FAIL = 5;
 const LOCK_MINUTES = 5;
+
+/** Nama perangkat singkat dari user agent, mis. "Perangkat pemilik · Mac Chrome". */
+export function deviceName(ua: string | undefined, prefix: string) {
+  const u = ua ?? '';
+  const os = /iPad/.test(u) ? 'iPad' : /iPhone/.test(u) ? 'iPhone' : /Android/.test(u) ? 'Android' : /Mac OS X|Macintosh/.test(u) ? 'Mac' : /Windows/.test(u) ? 'Windows' : /Linux/.test(u) ? 'Linux' : '';
+  const br = /Edg\//.test(u) ? 'Edge' : /Chrome\//.test(u) ? 'Chrome' : /Firefox\//.test(u) ? 'Firefox' : /Safari\//.test(u) ? 'Safari' : '';
+  const tail = [os, br].filter(Boolean).join(' ');
+  return (tail ? `${prefix} · ${tail}` : prefix).slice(0, 60);
+}
 
 export function initials(name: string) {
   return name
@@ -41,26 +50,32 @@ export class AuthService {
     return this.jwt.signAsync(payload, { expiresIn: '14h' });
   }
 
-  private deviceToken(outlet: Outlet) {
-    return this.jwt.signAsync({ typ: 'device', tid: outlet.tenantId, oid: outlet.id }, { expiresIn: '365d' });
+  private deviceToken(device: Device) {
+    return this.jwt.signAsync({ typ: 'device', tid: device.tenantId, oid: device.outletId, did: device.id }, { expiresIn: '365d' });
   }
 
-  /** Token perangkat menandai tablet/HP kasir terdaftar ke satu outlet. */
-  async verifyDevice(token?: string): Promise<Outlet> {
-    if (!token) throw new UnauthorizedException('Perangkat belum terdaftar. Pemilik perlu masuk dengan email sekali.');
-    let p: { typ?: string; oid?: string };
+  /** Token perangkat menandai tablet/HP/laptop yang sudah didaftarkan pemilik ke satu outlet. */
+  async verifyDevice(token?: string): Promise<Outlet & { device: Device }> {
+    if (!token) throw new UnauthorizedException('Perangkat belum terdaftar. Buka link aktivasi dari pemilik, atau pemilik masuk dengan email.');
+    let p: { typ?: string; oid?: string; did?: string };
     try {
       p = await this.jwt.verifyAsync(token);
     } catch {
       throw new UnauthorizedException('Perangkat perlu didaftarkan ulang');
     }
-    if (p.typ !== 'device' || !p.oid) throw new UnauthorizedException('Token perangkat tidak valid');
-    const outlet = await this.prisma.outlet.findUnique({ where: { id: p.oid }, include: { tenant: true } });
-    if (!outlet || !outlet.active || outlet.tenant.status !== 'ACTIVE') throw new ForbiddenException('Outlet tidak aktif');
-    return outlet;
+    if (p.typ !== 'device' || !p.oid || !p.did) throw new UnauthorizedException('Perangkat perlu didaftarkan ulang');
+    const device = await this.prisma.device.findUnique({ where: { id: p.did }, include: { outlet: { include: { tenant: true } } } });
+    if (!device || device.revokedAt || device.outletId !== p.oid) throw new UnauthorizedException('Perangkat ini sudah dicabut pemilik. Minta link aktivasi baru.');
+    const outlet = device.outlet;
+    if (!outlet.active || outlet.tenant.status !== 'ACTIVE') throw new ForbiddenException('Outlet tidak aktif');
+    if (!device.lastSeenAt || Date.now() - device.lastSeenAt.getTime() > 60_000) {
+      await this.prisma.device.update({ where: { id: device.id }, data: { lastSeenAt: new Date() } });
+    }
+    const { outlet: _o, ...dev } = device;
+    return { ...outlet, device: dev as Device };
   }
 
-  async loginEmail(email: string, password: string, deviceToken?: string) {
+  async loginEmail(email: string, password: string, deviceToken?: string, userAgent?: string) {
     const user = await this.prisma.user.findUnique({ where: { email: email.trim().toLowerCase() } });
     if (!user || !user.active || !user.passwordHash || !(await bcrypt.compare(password, user.passwordHash))) {
       throw new UnauthorizedException('Email atau kata sandi salah');
@@ -68,16 +83,43 @@ export class AuthService {
     if (user.role === 'SUPER_ADMIN') {
       return { token: await this.session(user, null), deviceToken: null, superAdmin: true };
     }
-    if (user.role !== 'OWNER' || !user.tenantId) throw new ForbiddenException('Kasir masuk dengan PIN di perangkat outlet');
+    if (user.role !== 'OWNER' || !user.tenantId) throw new ForbiddenException('Kasir dan dapur masuk dengan PIN di perangkat outlet');
 
-    let outlet: Outlet | null = null;
+    // Perangkat yang sudah terdaftar tetap dipakai; kalau belum, perangkat ini didaftarkan atas nama pemilik.
     if (deviceToken) {
       const dev = await this.verifyDevice(deviceToken).catch(() => null);
-      if (dev && dev.tenantId === user.tenantId) outlet = dev;
+      if (dev && dev.tenantId === user.tenantId) {
+        return { token: await this.session(user, dev.id), deviceToken, superAdmin: false };
+      }
     }
-    outlet ??= await this.prisma.outlet.findFirst({ where: { tenantId: user.tenantId, active: true }, orderBy: { createdAt: 'asc' } });
+    const outlet = await this.prisma.outlet.findFirst({ where: { tenantId: user.tenantId, active: true }, orderBy: { createdAt: 'asc' } });
     if (!outlet) throw new ForbiddenException('Belum ada outlet aktif');
-    return { token: await this.session(user, outlet.id), deviceToken: await this.deviceToken(outlet), superAdmin: false };
+    const device = await this.prisma.device.create({
+      data: { tenantId: outlet.tenantId, outletId: outlet.id, name: deviceName(userAgent, 'Perangkat pemilik'), activatedAt: new Date(), lastSeenAt: new Date(), userAgent: userAgent?.slice(0, 255) },
+    });
+    return { token: await this.session(user, outlet.id), deviceToken: await this.deviceToken(device), superAdmin: false };
+  }
+
+  /** Info link aktivasi sebelum dipakai (untuk layar konfirmasi). */
+  async activationInfo(code: string) {
+    const d = await this.prisma.device.findUnique({ where: { activationCode: code }, include: { outlet: true } });
+    if (!d || d.revokedAt || d.activatedAt || !d.codeExpiresAt || d.codeExpiresAt < new Date()) {
+      throw new NotFoundException('Link aktivasi tidak berlaku: sudah dipakai perangkat lain, dicabut, atau kedaluwarsa. Minta pemilik membuat link baru.');
+    }
+    return { deviceName: d.name, outlet: { name: d.outlet.name, address: d.outlet.address }, expiresAt: d.codeExpiresAt };
+  }
+
+  /** Pakai link aktivasi: hanya perangkat pertama yang berhasil, link langsung hangus. */
+  async activate(code: string, userAgent?: string) {
+    await this.activationInfo(code);
+    const target = await this.prisma.device.findUniqueOrThrow({ where: { activationCode: code } });
+    const res = await this.prisma.device.updateMany({
+      where: { id: target.id, activationCode: code, activatedAt: null, revokedAt: null },
+      data: { activationCode: null, codeExpiresAt: null, activatedAt: new Date(), lastSeenAt: new Date(), userAgent: userAgent?.slice(0, 255) },
+    });
+    if (res.count !== 1) throw new NotFoundException('Link aktivasi baru saja dipakai perangkat lain. Minta pemilik membuat link baru.');
+    const device = await this.prisma.device.findUniqueOrThrow({ where: { id: target.id } });
+    return { deviceToken: await this.deviceToken(device) };
   }
 
   async deviceInfo(deviceToken?: string) {
@@ -87,7 +129,7 @@ export class AuthService {
         tenantId: outlet.tenantId,
         active: true,
         pinHash: { not: null },
-        role: { in: ['OWNER', 'CASHIER'] },
+        role: { in: ['CASHIER', 'KITCHEN'] }, // pemilik masuk dengan email + kata sandi, bukan PIN
         OR: [{ outletId: outlet.id }, { outletId: null }],
       },
       orderBy: [{ role: 'desc' }, { name: 'asc' }],
@@ -95,6 +137,7 @@ export class AuthService {
     });
     return {
       outlet: { id: outlet.id, name: outlet.name, code: outlet.code, address: outlet.address },
+      device: { id: outlet.device.id, name: outlet.device.name },
       staff: staff.map((s) => ({ ...s, initials: initials(s.name) })),
       theme: await this.settings.getTheme(outlet.tenantId),
     };
@@ -105,10 +148,11 @@ export class AuthService {
     const user = await this.prisma.user.findFirst({
       where: { id: userId, tenantId: outlet.tenantId, active: true, OR: [{ outletId: outlet.id }, { outletId: null }] },
     });
+    if (user?.role === 'OWNER') throw new ForbiddenException('Pemilik masuk dengan email dan kata sandi, bukan PIN');
     if (!user || !user.pinHash) throw new UnauthorizedException('Karyawan tidak ditemukan');
     if (user.pinLockedUntil && user.pinLockedUntil > new Date()) {
       const mins = Math.ceil((user.pinLockedUntil.getTime() - Date.now()) / 60000);
-      throw new ForbiddenException(`Terlalu banyak PIN salah. Coba lagi dalam ${mins} menit.`);
+      throw new ForbiddenException(`Terlalu banyak PIN salah. Coba lagi dalam ${mins} menit, atau minta pemilik membuka kunci.`);
     }
     if (!/^\d{4,6}$/.test(pin) || !(await bcrypt.compare(pin, user.pinHash))) {
       const fails = user.failedPinCount + 1;
@@ -117,7 +161,7 @@ export class AuthService {
         data: fails >= MAX_PIN_FAIL ? { failedPinCount: 0, pinLockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } : { failedPinCount: fails },
       });
       throw new UnauthorizedException(
-        fails >= MAX_PIN_FAIL ? `PIN salah ${MAX_PIN_FAIL} kali. Dikunci ${LOCK_MINUTES} menit.` : `PIN salah. Sisa ${MAX_PIN_FAIL - fails} percobaan.`,
+        fails >= MAX_PIN_FAIL ? `PIN salah ${MAX_PIN_FAIL} kali. Dikunci ${LOCK_MINUTES} menit, atau minta pemilik membuka kunci.` : `PIN salah. Sisa ${MAX_PIN_FAIL - fails} percobaan.`,
       );
     }
     if (user.failedPinCount || user.pinLockedUntil) {
@@ -131,14 +175,16 @@ export class AuthService {
     if (!user || !user.active) throw new UnauthorizedException('Akun tidak aktif');
     const base = { id: user.id, name: user.name, role: user.role, initials: initials(user.name) };
     if (user.role === 'SUPER_ADMIN' || !auth.tid) {
-      return { user: base, outlet: null, features: [], nav: [], bottom: [], theme: null };
+      return { user: base, outlet: null, features: [], nav: [], bottom: [], theme: null, security: null, receipt: null };
     }
     const role = AccessService.roleOf(auth)!;
-    const [outlet, features, cfg, theme] = await Promise.all([
+    const [outlet, features, cfg, theme, security, receipt] = await Promise.all([
       this.prisma.outlet.findUnique({ where: { id: auth.oid! } }),
       this.access.featuresFor(auth.tid, auth.oid),
       this.access.navConfig(auth.tid),
       this.settings.getTheme(auth.tid),
+      this.settings.getSecurity(auth.tid),
+      this.settings.getReceipt(auth.tid),
     ]);
     if (!outlet) throw new BadRequestException('Outlet tidak ditemukan');
     const nav = this.access.tree(role, features, cfg);
@@ -149,6 +195,8 @@ export class AuthService {
       nav,
       bottom: this.access.bottom(nav, cfg),
       theme,
+      security,
+      receipt,
     };
   }
 }

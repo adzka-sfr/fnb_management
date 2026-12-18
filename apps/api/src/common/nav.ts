@@ -16,13 +16,13 @@ export interface NavNode {
 export const NAV: NavNode[] = [
   { id: 'pos', label: 'Kasir', icon: 'pos', feature: 'POS', lock: true, kasirDefault: true },
   { id: 'orders', label: 'Pesanan', icon: 'orders', feature: 'ORDERS', kasirDefault: true },
-  { id: 'kitchen', label: 'Dapur', icon: 'kitchen', feature: 'KDS', kasirDefault: true },
+  { id: 'kitchen', label: 'Dapur', icon: 'kitchen', feature: 'KDS' },
   {
     id: 'inventory',
     label: 'Inventori',
     icon: 'inventory',
     kids: [
-      { id: 'stock', label: 'Stok', icon: 'stock', feature: 'INVENTORY', kasirDefault: true },
+      { id: 'stock', label: 'Stok menu', icon: 'stock', feature: 'INVENTORY', kasirDefault: true },
       { id: 'supplier', label: 'Supplier', icon: 'supplier', feature: 'SUPPLIER' },
       { id: 'opname', label: 'Stok opname', icon: 'opname', feature: 'STOCK_OPNAME' },
     ],
@@ -53,6 +53,10 @@ export const NAV: NavNode[] = [
       { id: 'theme', label: 'Tampilan & tema', icon: 'theme', feature: 'THEME', lock: true },
       { id: 'navset', label: 'Menu navigasi', icon: 'menuset', feature: 'NAV_CONFIG', lock: true },
       { id: 'outlet', label: 'Info outlet', icon: 'outlet', feature: 'OUTLET_SETTINGS', lock: true },
+      { id: 'receipt', label: 'Desain struk', icon: 'printer', feature: 'RECEIPT_DESIGN', lock: true },
+      { id: 'accounts', label: 'Akun karyawan', icon: 'staff', feature: 'ACCOUNTS', lock: true },
+      { id: 'devices', label: 'Perangkat', icon: 'device', feature: 'DEVICES', lock: true },
+      { id: 'profile', label: 'Profil & keamanan', icon: 'shield', feature: 'PROFILE', lock: true },
     ],
   },
 ];
@@ -66,9 +70,13 @@ export const FEATURES: { code: string; name: string; stage: number; core?: boole
   { code: 'REPORT_BASIC', name: 'Ringkasan penjualan hari ini', stage: 1 },
   { code: 'THEME', name: 'Pengaturan tampilan', stage: 1, core: true },
   { code: 'NAV_CONFIG', name: 'Pengaturan menu navigasi', stage: 1, core: true },
-  { code: 'OUTLET_SETTINGS', name: 'Info outlet dan struk', stage: 1, core: true },
-  { code: 'KDS', name: 'Layar dapur', stage: 4 },
-  { code: 'INVENTORY', name: 'Stok bahan', stage: 5 },
+  { code: 'OUTLET_SETTINGS', name: 'Info outlet', stage: 1, core: true },
+  { code: 'RECEIPT_DESIGN', name: 'Desain struk', stage: 1, core: true },
+  { code: 'ACCOUNTS', name: 'Akun karyawan (PIN, buka kunci)', stage: 1, core: true },
+  { code: 'DEVICES', name: 'Perangkat terdaftar', stage: 1, core: true },
+  { code: 'PROFILE', name: 'Profil dan keamanan pemilik', stage: 1, core: true },
+  { code: 'KDS', name: 'Layar dapur', stage: 1, description: 'Akun dapur melihat antrean pesanan dan menandai selesai' },
+  { code: 'INVENTORY', name: 'Stok menu', stage: 1, description: 'Jumlah stok per menu, berkurang otomatis saat terjual' },
   { code: 'SUPPLIER', name: 'Supplier dan pembelian', stage: 5 },
   { code: 'STOCK_OPNAME', name: 'Stok opname', stage: 5 },
   { code: 'TABLE_ORDER', name: 'Meja', stage: 4 },
@@ -83,6 +91,9 @@ for (const n of NAV) {
   NAV_INDEX[n.id] = n;
   for (const k of n.kids ?? []) NAV_INDEX[k.id] = { ...k, parent: n.id };
 }
+
+/** Menu yang bisa dibuka akun dapur (tetap harus aktif di paket dan tidak disembunyikan). */
+export const DAPUR_MENUS = ['kitchen', 'stock'];
 
 export interface NavConfig {
   order: string[]; // urutan menu tingkat atas

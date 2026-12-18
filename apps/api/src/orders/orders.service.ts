@@ -44,6 +44,7 @@ function present(o: OrderFull) {
     paidAt: o.paidAt,
     cancelledAt: o.cancelledAt,
     cancelReason: o.cancelReason,
+    kitchenDoneAt: o.kitchenDoneAt,
     cashier: o.cashier.name,
     outlet: o.outlet,
     payment: pay ? { method: pay.method, received: pay.received, change: pay.change } : null,
@@ -74,10 +75,13 @@ export class OrdersService {
       where: { tenantId, id: { in: ids }, deletedAt: null },
       include: { modifierGroups: { include: { group: { include: { options: true } } } } },
     });
+    const wanted = new Map<string, number>();
+    for (const it of items) wanted.set(it.productId, (wanted.get(it.productId) ?? 0) + it.qty);
     return items.map((it) => {
       const p = products.find((x) => x.id === it.productId);
       if (!p) throw new BadRequestException('Ada menu yang sudah tidak tersedia. Muat ulang kasir.');
-      if (p.soldOut) throw new BadRequestException(`${p.name} sedang habis`);
+      if (p.soldOut || p.stock === 0) throw new BadRequestException(`${p.name} sedang habis`);
+      if (p.stock !== null && p.stock < wanted.get(p.id)!) throw new BadRequestException(`Stok ${p.name} tinggal ${p.stock}`);
       const mods: { groupName: string; name: string; price: number }[] = [];
       for (const link of p.modifierGroups) {
         const g = link.group;
@@ -93,7 +97,7 @@ export class OrdersService {
         for (const o of sorted) mods.push({ groupName: g.name, name: o.name, price: o.price });
       }
       const unitPrice = p.price + mods.reduce((s, m) => s + m.price, 0);
-      return { productId: p.id, name: p.name, basePrice: p.price, unitPrice, qty: it.qty, total: unitPrice * it.qty, note: it.note?.trim() || null, mods };
+      return { productId: p.id, tracked: p.stock !== null, name: p.name, basePrice: p.price, unitPrice, qty: it.qty, total: unitPrice * it.qty, note: it.note?.trim() || null, mods };
     });
   }
 
@@ -123,6 +127,7 @@ export class OrdersService {
         const order = await this.prisma.$transaction(async (tx) => {
           const no = await this.nextNo(tx, outlet.id, outlet.code);
           const paid = !!input.payment;
+          await this.takeStock(tx, lines);
           return tx.order.create({
             data: {
               tenantId: u.tid!,
@@ -171,6 +176,24 @@ export class OrdersService {
     throw new BadRequestException('Gagal membuat nomor transaksi, coba lagi');
   }
 
+  /** Kurangi stok menu yang dilacak. Gagal bila stok tidak cukup (mis. dua kasir menjual bersamaan). */
+  private async takeStock(tx: Prisma.TransactionClient, lines: { productId: string; tracked: boolean; name: string; qty: number }[]) {
+    const per = new Map<string, { name: string; qty: number }>();
+    for (const l of lines) {
+      if (!l.tracked) continue;
+      const cur = per.get(l.productId) ?? { name: l.name, qty: 0 };
+      cur.qty += l.qty;
+      per.set(l.productId, cur);
+    }
+    for (const [id, { name, qty }] of per) {
+      const r = await tx.product.updateMany({ where: { id, stock: { gte: qty } }, data: { stock: { decrement: qty } } });
+      if (r.count !== 1) {
+        const p = await tx.product.findUnique({ where: { id }, select: { stock: true } });
+        throw new BadRequestException(p?.stock ? `Stok ${name} tinggal ${p.stock}` : `${name} sedang habis`);
+      }
+    }
+  }
+
   private async load(u: AuthUser, id: string) {
     const o = await this.prisma.order.findFirst({ where: { id, outletId: u.oid! }, include: orderInclude });
     if (!o) throw new NotFoundException('Pesanan tidak ditemukan');
@@ -195,7 +218,35 @@ export class OrdersService {
     const o = await this.load(u, id);
     if (o.status === 'CANCELLED') throw new BadRequestException('Pesanan sudah dibatalkan');
     if (o.status === 'PAID' && u.role !== 'OWNER') throw new ForbiddenException('Pesanan lunas hanya bisa dibatalkan pemilik');
-    await this.prisma.order.update({ where: { id }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason.trim() } });
+    await this.prisma.$transaction(async (tx) => {
+      const r = await tx.order.updateMany({ where: { id, status: { not: 'CANCELLED' } }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: reason.trim() } });
+      if (r.count !== 1) throw new BadRequestException('Pesanan sudah dibatalkan');
+      // stok menu yang dilacak dikembalikan
+      const per = new Map<string, number>();
+      for (const i of o.items) per.set(i.productId, (per.get(i.productId) ?? 0) + i.qty);
+      for (const [productId, qty] of per) {
+        await tx.product.updateMany({ where: { id: productId, stock: { not: null } }, data: { stock: { increment: qty } } });
+      }
+    });
+    return this.get(u, id);
+  }
+
+  // ===== Dapur =====
+  /** Antrean dapur hari ini: pesanan yang belum dibatalkan, yang belum selesai lebih dulu (paling lama di atas). */
+  async kitchen(u: AuthUser) {
+    const { start, end } = dayRange();
+    const base: Prisma.OrderWhereInput = { outletId: u.oid!, status: { not: 'CANCELLED' }, createdAt: { gte: start, lt: end } };
+    const [queue, done] = await Promise.all([
+      this.prisma.order.findMany({ where: { ...base, kitchenDoneAt: null }, orderBy: { createdAt: 'asc' }, include: orderInclude, take: 100 }),
+      this.prisma.order.findMany({ where: { ...base, kitchenDoneAt: { not: null } }, orderBy: { kitchenDoneAt: 'desc' }, include: orderInclude, take: 20 }),
+    ]);
+    return { queue: queue.map(present), done: done.map(present) };
+  }
+
+  async kitchenDone(u: AuthUser, id: string, done: boolean) {
+    const o = await this.load(u, id);
+    if (o.status === 'CANCELLED') throw new BadRequestException('Pesanan sudah dibatalkan');
+    await this.prisma.order.update({ where: { id }, data: { kitchenDoneAt: done ? new Date() : null } });
     return this.get(u, id);
   }
 

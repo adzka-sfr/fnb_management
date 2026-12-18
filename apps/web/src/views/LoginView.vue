@@ -6,8 +6,8 @@ import { clock, longDate } from '../lib/format';
 import type { Theme } from '../lib/theme';
 import { useSession } from '../stores/session';
 
-interface Staff { id: string; name: string; role: 'OWNER' | 'CASHIER'; initials: string }
-interface DeviceInfo { outlet: { id: string; name: string; code: string; address: string | null }; staff: Staff[]; theme: Theme }
+interface Staff { id: string; name: string; role: 'CASHIER' | 'KITCHEN'; initials: string }
+interface DeviceInfo { outlet: { id: string; name: string; code: string; address: string | null }; device: { id: string; name: string }; staff: Staff[]; theme: Theme }
 
 const router = useRouter();
 const session = useSession();
@@ -26,7 +26,7 @@ const email = ref('');
 const password = ref('');
 const emailMsg = ref('');
 
-const roleLabel = (r: string) => (r === 'OWNER' ? 'Pemilik' : 'Kasir');
+const roleLabel = (r: string) => (r === 'KITCHEN' ? 'Dapur' : 'Kasir');
 const outletName = computed(() => device.value?.outlet.name ?? 'Kasir F&B');
 const outletSub = computed(() => device.value?.outlet.address ?? 'Aplikasi kasir dan manajemen outlet');
 const brandInitials = computed(() =>
@@ -42,7 +42,7 @@ async function loadDevice() {
     device.value = await api<DeviceInfo>('/auth/device', { auth: false });
     session.setTheme(device.value.theme);
     staffId.value = device.value.staff.find((s) => s.role === 'CASHIER')?.id ?? device.value.staff[0]?.id ?? '';
-    mode.value = 'pin';
+    mode.value = device.value.staff.length ? 'pin' : 'email';
   } catch {
     tokens.device = null;
     mode.value = 'email';
@@ -131,7 +131,7 @@ onBeforeUnmount(() => {
       <div class="login-hero" style="display: flex; flex-direction: column; gap: 16px; max-width: 460px">
         <h1 style="margin: 0; font-size: 44px; line-height: 1.1; font-weight: 800; letter-spacing: -0.02em">Selamat datang, siap melayani hari ini?</h1>
         <p style="margin: 0; font-size: 17px; opacity: 0.9">
-          {{ mode === 'email' ? 'Pemilik masuk dengan email sekali untuk mendaftarkan perangkat ini sebagai kasir outlet.' : 'Pilih nama kamu lalu masukkan PIN 4 angka untuk membuka kasir.' }}
+          {{ mode === 'email' ? 'Pemilik masuk dengan email dan kata sandi. Kasir dan dapur masuk dengan PIN di perangkat yang sudah terdaftar.' : 'Pilih nama kamu lalu masukkan PIN 4 angka.' }}
         </p>
       </div>
       <div class="login-hero">
@@ -143,8 +143,8 @@ onBeforeUnmount(() => {
     <section style="display: flex; align-items: center; justify-content: center; padding: 32px 20px">
       <div v-if="mode === 'pin' && device" style="width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 24px">
         <div>
-          <h2 style="margin: 0 0 4px; font-size: 22px; font-weight: 700">Masuk kasir</h2>
-          <p style="margin: 0; color: var(--muted); font-size: 14px">Pilih nama, lalu ketik PIN.</p>
+          <h2 style="margin: 0 0 4px; font-size: 22px; font-weight: 700">Masuk kasir & dapur</h2>
+          <p style="margin: 0; color: var(--muted); font-size: 14px">Pilih nama, lalu ketik PIN. <span style="white-space: nowrap">Perangkat: {{ device.device.name }}</span></p>
         </div>
         <div role="radiogroup" aria-label="Pilih karyawan" style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
           <button
@@ -183,19 +183,20 @@ onBeforeUnmount(() => {
             {{ k === 'C' ? 'Hapus' : k }}
           </button>
         </div>
-        <button style="border: 0; background: transparent; color: var(--accent-text); font-weight: 600; font-size: 14px; min-height: 44px" @click="mode = 'email'">Masuk sebagai pemilik dengan email</button>
+        <button style="border: 0; background: transparent; color: var(--accent-text); font-weight: 600; font-size: 14px; min-height: 44px" @click="mode = 'email'">Pemilik? Masuk dengan email dan kata sandi</button>
       </div>
 
       <form v-else-if="mode === 'email'" style="width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 18px" @submit.prevent="submitEmail">
         <div>
           <h2 style="margin: 0 0 4px; font-size: 22px; font-weight: 700">Masuk pemilik</h2>
-          <p style="margin: 0; color: var(--muted); font-size: 14px">Setelah masuk, perangkat ini terdaftar ke outlet kamu sehingga kasir bisa masuk dengan PIN.</p>
+          <p style="margin: 0; color: var(--muted); font-size: 14px">Khusus pemilik. Kalau perangkat ini belum terdaftar, setelah masuk perangkat ini otomatis terdaftar ke outlet kamu.</p>
         </div>
         <label class="field">Email<input v-model="email" class="input" type="email" autocomplete="username" required /></label>
         <label class="field">Kata sandi<input v-model="password" class="input" type="password" autocomplete="current-password" required /></label>
         <div role="alert" style="min-height: 20px; font-size: 13px; font-weight: 600; color: var(--danger)">{{ emailMsg }}</div>
         <button class="btn btn-primary" style="min-height: 52px; font-size: 16px" :disabled="busy">{{ busy ? 'Memeriksa…' : 'Masuk' }}</button>
-        <button v-if="device" type="button" style="border: 0; background: transparent; color: var(--accent-text); font-weight: 600; font-size: 14px; min-height: 44px" @click="mode = 'pin'">Kembali ke PIN kasir</button>
+        <button v-if="device && device.staff.length" type="button" style="border: 0; background: transparent; color: var(--accent-text); font-weight: 600; font-size: 14px; min-height: 44px" @click="mode = 'pin'">Kembali ke PIN kasir & dapur</button>
+        <p v-else style="margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--surface-2); font-size: 13px; color: var(--muted)">Kasir atau dapur? Minta pemilik membuat link aktivasi di <b>Pengaturan › Perangkat</b>, lalu buka link itu di perangkat ini.</p>
       </form>
     </section>
   </main>

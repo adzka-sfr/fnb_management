@@ -12,7 +12,7 @@ export const useSession = defineStore('session', () => {
   const isOwner = computed(() => me.value?.user.role === 'OWNER');
   const leaves = computed<NavItem[]>(() => (me.value?.nav ?? []).flatMap((m) => (m.kids ? m.kids : [m])));
   const canOpen = (id: string) => leaves.value.some((l) => l.id === id);
-  const firstScreen = computed(() => leaves.value.find((l) => l.id !== 'theme')?.id ?? 'pos');
+  const firstScreen = computed(() => leaves.value[0]?.id ?? 'pos');
 
   function setTheme(t: Theme) {
     theme.value = t;

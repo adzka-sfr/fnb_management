@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import Icon from '../components/Icon.vue';
 import Sheet from '../components/Sheet.vue';
+import ProductPicker from '../components/ProductPicker.vue';
 import { api } from '../lib/api';
 import { num, rp } from '../lib/format';
 import type { ModGroup, Product } from '../lib/types';
@@ -28,6 +29,24 @@ async function toggle(p: Product, gid: string) {
   } catch (e) {
     toast.err((e as Error).message);
     await catalog.load();
+  }
+}
+
+// Pasang satu grup ke banyak menu sekaligus
+const assignFor = ref<ModGroup | null>(null);
+const assignBusy = ref(false);
+async function saveAssign(ids: string[]) {
+  const g = assignFor.value!;
+  assignBusy.value = true;
+  try {
+    await api(`/catalog/modifier-groups/${g.id}/products`, { method: 'PUT', body: { productIds: ids } });
+    toast.ok(`${g.name} dipasang di ${ids.length} menu`);
+    assignFor.value = null;
+    await catalog.load();
+  } catch (e) {
+    toast.err((e as Error).message);
+  } finally {
+    assignBusy.value = false;
   }
 }
 
@@ -84,20 +103,24 @@ async function remove() {
     <div class="sum-cols" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr)">
       <section style="display: flex; flex-direction: column; gap: 10px">
         <h2 style="margin: 0; font-size: 16px; font-weight: 700">Grup opsi</h2>
-        <button v-for="g in groups" :key="g.id" class="card hov" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; text-align: left" @click="editGroup(g)">
+        <div v-for="g in groups" :key="g.id" class="card" style="padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; text-align: left">
           <div style="display: flex; justify-content: space-between; gap: 8px; align-items: baseline; width: 100%"><span style="font-weight: 700">{{ g.name }}</span><span style="font-size: 12px; color: var(--muted)">Dipakai {{ g.usedBy }} menu</span></div>
           <div style="font-size: 12px; font-weight: 600; color: var(--accent-text)">{{ g.multi ? 'Opsional, boleh lebih dari satu' : 'Wajib pilih satu' }}</div>
           <div style="display: flex; flex-wrap: wrap; gap: 6px">
             <span v-for="o in g.options" :key="o.id" class="num" style="padding: 4px 10px; border-radius: 8px; background: var(--surface-2); font-size: 13px">{{ o.name }} <span style="color: var(--muted)">{{ o.price ? '+' + rp(o.price) : 'Gratis' }}</span></span>
           </div>
-        </button>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px">
+            <button class="btn btn-primary" style="min-height: 40px" @click="assignFor = g"><Icon name="checks" :size="16" />Pilih menu</button>
+            <button class="btn" style="min-height: 40px" @click="editGroup(g)"><Icon name="edit" :size="16" />Ubah</button>
+          </div>
+        </div>
         <p v-if="!groups.length" style="color: var(--muted)">Belum ada grup opsi.</p>
       </section>
       <section class="card" style="overflow: hidden">
         <div style="padding: 16px 16px 10px; display: flex; flex-direction: column; gap: 10px">
           <div>
-            <h2 style="margin: 0; font-size: 16px; font-weight: 700">Pasang ke menu</h2>
-            <p style="margin: 4px 0 0; font-size: 13px; color: var(--muted)">Ketuk nama grup untuk memasang atau melepasnya. Hasilnya langsung terlihat di layar Kasir.</p>
+            <h2 style="margin: 0; font-size: 16px; font-weight: 700">Per menu</h2>
+            <p style="margin: 4px 0 0; font-size: 13px; color: var(--muted)">Ketuk nama grup untuk memasang atau melepasnya dari satu menu. Untuk banyak menu sekaligus, pakai tombol "Pilih menu" di grupnya.</p>
           </div>
           <input v-model="q" class="input" placeholder="Cari menu…" aria-label="Cari menu" />
         </div>
@@ -110,6 +133,8 @@ async function remove() {
       </section>
     </div>
   </div>
+
+  <ProductPicker v-if="assignFor" :title="'Pasang ' + assignFor.name" subtitle="Centang menu yang memakai grup opsi ini" :selected="catalog.data.products.filter((p) => p.groupIds.includes(assignFor!.id)).map((p) => p.id)" save-label="Simpan" :busy="assignBusy" @close="assignFor = null" @save="saveAssign" />
 
   <Sheet v-if="form" :title="form.id ? 'Ubah grup opsi' : 'Grup opsi baru'" :width="500" @close="form = null">
     <form id="g-form" style="display: flex; flex-direction: column; gap: 14px" @submit.prevent="save">

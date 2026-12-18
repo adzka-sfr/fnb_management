@@ -9,10 +9,15 @@ Saat produksi, backend juga menyajikan hasil build frontend, jadi cukup **satu a
 
 ## Tahap 1: kasir dasar
 
-- Login pemilik (email + kata sandi) dan kasir (PIN 4 angka di perangkat yang sudah didaftarkan pemilik)
-- Peran Pemilik dan Kasir, plus fondasi Super Admin untuk penyedia platform
-- Kelola kategori, menu, harga, foto, favorit, dan tandai stok habis
-- Grup opsi menu (ukuran, gula, es, tambahan berbayar) yang dipasang per menu
+- Login pemilik (email + kata sandi saja) dan kasir/dapur (PIN 4 angka di perangkat yang sudah didaftarkan pemilik)
+- Peran Pemilik, Kasir, dan Dapur, plus fondasi Super Admin untuk penyedia platform
+- Perangkat terdaftar: pemilik membuat link aktivasi sekali pakai (dengan kode QR) untuk tiap HP/tablet
+- Keluar otomatis saat perangkat tidak dipakai (durasi diatur pemilik), buka kunci akun yang salah PIN
+- Kelola kategori, menu, harga, foto (dipotong persegi), Signature, dan tandai stok habis; pilih banyak menu sekaligus atau seret ke kategori
+- Stok menu: berkurang saat terjual, kembali saat batal, tampil di tiap menu kasir
+- Grup opsi menu (ukuran, gula, es, tambahan berbayar) yang dipasang ke banyak menu sekaligus
+- Layar dapur: antrean pesanan hari ini dan tombol selesai
+- Desain struk: kertas 58/80 mm, logo, teks, dan isi struk dengan pratinjau langsung
 - Kasir: kategori vertikal + pencarian, keranjang, dine-in (nomor meja) atau take away, catatan per item, bayar tunai dengan nominal cepat dan kembalian, struk di layar dan cetak lewat browser, simpan pesanan untuk dibayar nanti
 - Daftar pesanan (dibuka, lunas, dibatalkan) dengan detail dan cetak ulang struk
 - Ringkasan penjualan hari ini
@@ -62,12 +67,13 @@ Buka **http://localhost:5173**. Untuk mencoba dari HP/tablet di Wi-Fi yang sama,
 
 | Peran | Cara masuk |
 | --- | --- |
-| Pemilik (Maya Sari) | Email `pemilik@kopisenja.test`, sandi `pemilik123` (PIN `0000`) |
+| Pemilik (Maya Sari) | Email `pemilik@kopisenja.test`, sandi `pemilik123` |
 | Kasir (Rina Putri) | PIN `1234` |
 | Kasir (Dimas Arya) | PIN `5678` |
+| Dapur (Bayu Dapur) | PIN `2468` |
 | Super Admin platform | Email `admin@platform.test`, sandi `admin12345` |
 
-Perangkat baru selalu dimulai dari **login pemilik dengan email**. Setelah itu perangkat terdaftar ke outlet, dan layar masuk berganti ke pilihan karyawan + PIN.
+Perangkat baru didaftarkan dengan dua cara: pemilik masuk dengan email di perangkat itu, atau pemilik membuat **link aktivasi** di **Pengaturan › Perangkat** lalu link/QR-nya dibuka di perangkat tujuan. Setelah terdaftar, layar masuk menampilkan pilihan kasir/dapur + PIN.
 
 ## Skenario uji Tahap 1
 
@@ -80,7 +86,7 @@ Checklist lengkap: [docs/PENGUJIAN.md](docs/PENGUJIAN.md).
 5. Tandai satu menu habis di Daftar menu; pastikan tidak bisa dipilih di kasir.
 6. Simpan pesanan tanpa bayar, lalu bayar dari halaman **Pesanan**. Batalkan satu pesanan (kasir hanya bisa membatalkan yang belum dibayar).
 7. Lihat **Ringkasan** penjualan hari ini.
-8. Sebagai pemilik, buka **Pengaturan > Tampilan & tema** (warna, font, gelap) dan **Menu navigasi** (sembunyikan menu, ubah urutan, pilih 4 menu bar bawah HP, matikan akses kasir ke Ringkasan), lalu masuk lagi sebagai kasir untuk melihat hasilnya.
+8. Sebagai pemilik, buka **Pengaturan › Tampilan & tema** (warna, font, gelap) dan **Menu navigasi** (sembunyikan menu, ubah urutan, pilih 4 menu bar bawah HP, matikan akses kasir ke Ringkasan), lalu masuk lagi sebagai kasir untuk melihat hasilnya.
 9. Coba tampilan di laptop, tablet, dan HP.
 
 ## Perintah lain
