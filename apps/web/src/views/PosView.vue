@@ -16,13 +16,24 @@ import { useNotif } from '../stores/notif';
 import { stockColor, stockState, stockText } from '../lib/stock';
 import FloorMap from '../components/FloorMap.vue';
 import { useLive } from '../lib/realtime';
-import type { FloorObject } from '../lib/types';
+import type { FloorObject, OrderItem, PayInput } from '../lib/types';
+import DiscountDialog from '../components/DiscountDialog.vue';
+import VoidDialog from '../components/VoidDialog.vue';
+import { usePosConfig } from '../stores/posConfig';
+import { useApproval } from '../stores/approval';
 
 const catalog = useCatalog();
 const cart = useCart();
 const session = useSession();
 const toast = useToast();
 const notif = useNotif();
+const pos = usePosConfig();
+const approval = useApproval();
+const showDisc = ref(false);
+const voidFor = ref<OrderItem | null>(null);
+const bills = ref<Order[]>([]);
+const showBills = ref(false);
+const tableAsk = ref<{ table: DiningTable; orders: Order[] } | null>(null);
 
 const cat = ref('all');
 const q = ref('');
@@ -76,10 +87,115 @@ const tableAreas = computed(() => {
   for (const t of tables.value) map.set(t.area || 'Meja', [...(map.get(t.area || 'Meja') ?? []), t]);
   return [...map.entries()].map(([name, items]) => ({ name, items }));
 });
-function pickTable(t: DiningTable) {
+async function loadBills() {
+  try {
+    bills.value = await api<Order[]>('/orders/open');
+  } catch {
+    bills.value = [];
+  }
+  return bills.value;
+}
+async function pickTable(t: DiningTable) {
+  if (!cart.target && t.openOrders > 0) {
+    const mine = (await loadBills()).filter((o) => o.tableNo === t.name);
+    if (mine.length) {
+      tableAsk.value = { table: t, orders: mine };
+      return;
+    }
+  }
   cart.tableNo = t.name;
   showTables.value = false;
 }
+function newAtTable(t: DiningTable) {
+  cart.tableNo = t.name;
+  tableAsk.value = null;
+  showTables.value = false;
+}
+/** Open bill: lanjutkan pesanan yang belum dibayar (tambah item, diskon, void, bayar). */
+function continueBill(o: Order) {
+  if (cart.lines.length && !confirmDrop()) return;
+  cart.continueOrder(o);
+  tableAsk.value = null;
+  showTables.value = false;
+  showBills.value = false;
+  cartOpen.value = true;
+}
+function confirmDrop() {
+  return window.confirm('Item yang belum dikirim di keranjang akan dihapus. Lanjutkan?');
+}
+async function openBillsSheet() {
+  await loadBills();
+  showBills.value = true;
+}
+async function refreshTarget() {
+  if (!cart.target) return;
+  try {
+    const o = await api<Order>(`/orders/${cart.target.id}`);
+    if (o.status !== 'OPEN') {
+      toast.err(`Pesanan ${o.no} sudah ${o.status === 'PAID' ? 'dibayar' : 'dibatalkan'} di perangkat lain`);
+      cart.clear();
+    } else cart.target = o;
+  } catch {
+    /* tetap pakai data terakhir */
+  }
+}
+useLive(['orders'], refreshTarget);
+useLive(['shift', 'catalog'], () => pos.load());
+
+async function applyDiscount(d: { rate: number; amount: number; note: string }) {
+  if (!cart.target) {
+    cart.discount = d;
+    showDisc.value = false;
+    return;
+  }
+  const id = cart.target.id;
+  try {
+    const o = await approval.run('Diskon pada ' + cart.target.no, (a) => api<Order>(`/orders/${id}/discount`, { body: { ...d, approval: a } }));
+    if (o) {
+      cart.target = o;
+      showDisc.value = false;
+      toast.ok('Diskon diterapkan');
+    }
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
+async function removeDiscount() {
+  if (!cart.target) {
+    cart.discount = null;
+    showDisc.value = false;
+    return;
+  }
+  try {
+    cart.target = await api<Order>(`/orders/${cart.target.id}/discount`, { body: { rate: 0, amount: 0 } });
+    showDisc.value = false;
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
+async function doVoid(v: { qty: number; reason: string }) {
+  const it = voidFor.value;
+  const o = cart.target;
+  if (!it || !o) return;
+  try {
+    const r = await approval.run(`Void ${v.qty}× ${it.name}`, (a) => api<Order>(`/orders/${o.id}/void`, { body: { itemId: it.id, qty: v.qty, reason: v.reason, approval: a } }));
+    if (r) {
+      cart.target = r;
+      voidFor.value = null;
+      toast.ok(`${it.name} di-void`);
+      catalog.load(true);
+    }
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
+const discountLabel = computed(() => {
+  const t = cart.totals;
+  if (!t.discount) return '';
+  return t.discountRate ? `Diskon ${t.discountRate}%` : 'Diskon';
+});
+const hasDiscount = computed(() => (cart.target ? !!cart.target.discount : !!cart.discount));
+const canPay = computed(() => cart.lines.length > 0 || !!cart.target);
 function openTables() {
   loadTables();
   showTables.value = true;
@@ -87,6 +203,7 @@ function openTables() {
 onMounted(() => {
   catalog.load();
   loadTables();
+  pos.load();
 });
 
 const products = computed(() => catalog.data.products);
@@ -143,7 +260,7 @@ function changeQty(l: CartLine, qty: number) {
 const hasOpts = (p: Product) => p.groupIds.some((id) => catalog.groupById.get(id)?.options.length);
 
 function openPay() {
-  if (cart.orderType === 'DINE_IN' && !cart.tableNo.trim()) {
+  if (!cart.target && cart.orderType === 'DINE_IN' && !cart.tableNo.trim()) {
     toast.err(tables.value.length ? 'Pilih meja dulu untuk pesanan dine-in' : 'Isi nomor meja dulu untuk pesanan dine-in');
     cartOpen.value = true;
     if (tables.value.length) showTables.value = true;
@@ -152,18 +269,38 @@ function openPay() {
   showPay.value = true;
 }
 
-async function submit(received?: number) {
+async function submit(payments?: PayInput[]) {
   paying.value = true;
   try {
-    const order = await api<Order>('/orders', {
-      body: {
-        mutationId,
-        type: cart.orderType,
-        tableNo: cart.orderType === 'DINE_IN' ? cart.tableNo.trim() : undefined,
-        items: cart.lines.map((l) => ({ productId: l.productId, qty: l.qty, note: l.note || undefined, options: l.options })),
-        payment: received !== undefined ? { received } : undefined,
-      },
-    });
+    const items = cart.lines.map((l) => ({ productId: l.productId, qty: l.qty, note: l.note || undefined, options: l.options }));
+    let order: Order | null;
+    if (cart.target) {
+      // open bill: kirim item tambahan dulu, lalu bayar bila diminta
+      let o = cart.target;
+      if (items.length) {
+        o = await api<Order>(`/orders/${o.id}/items`, { body: { items } });
+        cart.target = o;
+        cart.lines = [];
+      }
+      if (payments) o = await api<Order>(`/orders/${o.id}/pay`, { body: { payments } });
+      order = o;
+    } else {
+      const d = cart.discount;
+      order = await approval.run(d ? `Diskon ${d.rate ? d.rate + '%' : rp(d.amount)}: ${d.note}` : 'Pesanan', (a) =>
+        api<Order>('/orders', {
+          body: {
+            mutationId,
+            type: cart.orderType,
+            tableNo: cart.orderType === 'DINE_IN' ? cart.tableNo.trim() : undefined,
+            items,
+            payments,
+            discount: d ? { rate: d.rate || undefined, amount: d.rate ? undefined : d.amount, note: d.note } : undefined,
+            approval: a,
+          },
+        }),
+      );
+      if (!order) return;
+    }
     mutationId = uuidv7();
     showPay.value = false;
     cartOpen.value = false;
@@ -176,12 +313,14 @@ async function submit(received?: number) {
     toast.err((e as Error).message);
     if (/habis|stok|tidak tersedia|tidak valid/i.test((e as Error).message)) catalog.load();
     if (/meja/i.test((e as Error).message)) loadTables();
+    if (/shift|kas/i.test((e as Error).message)) pos.load();
+    if (/diubah|diproses/i.test((e as Error).message)) refreshTarget();
   } finally {
     paying.value = false;
   }
 }
 
-const nextLabel = computed(() => `${cart.itemCount} item`);
+const nextLabel = computed(() => (cart.target ? `tagihan ${cart.target.no.slice(-4)}${cart.itemCount ? ' +' + cart.itemCount : ''}` : `${cart.itemCount} item`));
 </script>
 
 <template>
@@ -251,27 +390,42 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
       <div style="padding: 16px 18px 12px; display: flex; flex-direction: column; gap: 12px; border-bottom: 1px solid var(--border)">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
           <div>
-            <h2 style="margin: 0; font-size: 18px; font-weight: 700">Pesanan baru</h2>
-            <div class="num" style="font-size: 13px; color: var(--muted)">Kasir {{ session.me?.user.name.split(' ')[0] }}</div>
+            <h2 style="margin: 0; font-size: 18px; font-weight: 700">{{ cart.target ? 'Tagihan ' + cart.target.no.slice(-4) : 'Pesanan baru' }}</h2>
+            <div class="num" style="font-size: 13px; color: var(--muted)">{{ cart.target ? (cart.target.type === 'DINE_IN' ? 'Meja ' + cart.target.tableNo : 'Take away') + ' · belum dibayar' : 'Kasir ' + session.me?.user.name.split(' ')[0] }}</div>
           </div>
+          <button v-if="cart.target" class="btn" style="min-height: 40px" @click="cart.lines.length && !confirmDrop() ? null : cart.clear()"><Icon name="close" :size="16" />Lepas</button>
+          <button v-else class="btn press" style="min-height: 40px" aria-label="Lihat tagihan yang belum dibayar" @click="openBillsSheet"><Icon name="orders" :size="16" />Tagihan terbuka</button>
           <button class="only-mobile icon-btn" aria-label="Tutup pesanan" style="align-items: center; justify-content: center" @click="cartOpen = false"><Icon name="close" /></button>
         </div>
-        <div role="radiogroup" aria-label="Jenis pesanan" style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px">
+        <div v-if="!cart.target" role="radiogroup" aria-label="Jenis pesanan" style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px">
           <button v-for="t in (['DINE_IN', 'TAKE_AWAY'] as const)" :key="t" role="radio" :aria-checked="cart.orderType === t" :style="{ minHeight: '40px', borderRadius: '9px', border: 0, fontWeight: 600, background: cart.orderType === t ? 'var(--surface)' : 'transparent', color: cart.orderType === t ? 'var(--text)' : 'var(--muted)', boxShadow: cart.orderType === t ? '0 1px 3px rgba(0,0,0,.12)' : 'none' }" @click="cart.orderType = t">{{ t === 'DINE_IN' ? 'Dine-in' : 'Take away' }}</button>
         </div>
-        <div v-if="cart.orderType === 'DINE_IN' && tables.length" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
+        <div v-if="!cart.target && cart.orderType === 'DINE_IN' && tables.length" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
           Meja
           <button class="press num" :style="{ minWidth: '120px', minHeight: '44px', padding: '0 14px', borderRadius: '10px', border: '1.5px solid ' + (cart.tableNo ? 'var(--accent)' : 'var(--border)'), background: cart.tableNo ? 'var(--accent-soft)' : 'var(--surface)', color: cart.tableNo ? 'var(--accent-text)' : 'var(--text)', fontWeight: 700, fontSize: '15px', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '6px' }" @click="openTables">
             <Icon name="tables" :size="16" />{{ cart.tableNo ? 'Meja ' + cart.tableNo : 'Pilih meja' }}
           </button>
         </div>
-        <label v-else-if="cart.orderType === 'DINE_IN'" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
+        <label v-else-if="!cart.target && cart.orderType === 'DINE_IN'" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted)">
           Nomor meja
           <input v-model="cart.tableNo" inputmode="numeric" maxlength="10" class="num" style="width: 88px; min-height: 40px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--surface); text-align: center; font-weight: 700; font-size: 16px" />
         </label>
       </div>
       <div style="flex: 1; overflow-y: auto; padding: 8px 18px; min-height: 150px">
-        <div v-if="!cart.lines.length" style="padding: 36px 8px; text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 10px">
+        <template v-if="cart.target">
+          <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 8px 0 2px">Sudah dipesan</div>
+          <div v-for="it in cart.target.items" :key="it.id" style="display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border)">
+            <div style="flex: 1; min-width: 0">
+              <div style="font-weight: 600; font-size: 14px; line-height: 1.3"><span class="num">{{ it.qty }}×</span> {{ it.name }}<span v-if="(it.batch ?? 1) > 1" class="chip" style="margin-left: 6px; background: var(--surface-2); font-size: 11px">Tambahan</span></div>
+              <div v-if="it.modifiers.length" style="font-size: 12px; color: var(--muted)">{{ it.modifiers.map((m) => m.name).join(' · ') }}</div>
+            </div>
+            <div class="num" style="font-weight: 700; font-size: 14px">{{ rp(it.total) }}</div>
+            <button class="icon-btn" style="width: 40px; height: 40px" :aria-label="'Void ' + it.name" title="Void item" @click="voidFor = it"><Icon name="undo" :size="18" /></button>
+          </div>
+          <div style="font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent-text); padding: 12px 0 2px">Tambah item</div>
+          <p v-if="!cart.lines.length" style="margin: 4px 0 8px; font-size: 13px; color: var(--muted)">Ketuk menu untuk menambah pesanan ke tagihan ini, atau langsung bayar.</p>
+        </template>
+        <div v-if="!cart.lines.length && !cart.target" style="padding: 36px 8px; text-align: center; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 10px">
           <Icon name="bag" :size="36" :stroke="1.6" />
           <div style="font-size: 14px">Belum ada item. Ketuk menu untuk menambahkan.</div>
         </div>
@@ -291,18 +445,24 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
         </div>
       </div>
       <div style="padding: 14px 18px 18px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; background: var(--surface)">
-        <div class="num" style="display: flex; justify-content: space-between; font-size: 14px; color: var(--muted)"><span>Subtotal ({{ cart.itemCount }} item)</span><span>{{ rp(cart.totals.subtotal) }}</span></div>
-        <div v-if="cart.taxRate" class="num" style="display: flex; justify-content: space-between; font-size: 14px; color: var(--muted)"><span>Pajak resto {{ cart.taxRate }}%</span><span>{{ rp(cart.totals.tax) }}</span></div>
+        <div class="num" style="display: flex; justify-content: space-between; font-size: 14px; color: var(--muted)"><span>Subtotal<template v-if="!cart.target"> ({{ cart.itemCount }} item)</template></span><span>{{ rp(cart.totals.subtotal) }}</span></div>
+        <div class="num" style="display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted)">
+          <button type="button" class="press" :disabled="!canPay" style="border: 0; background: transparent; padding: 4px 0; color: var(--accent-text); font-weight: 700; display: inline-flex; align-items: center; gap: 4px; min-height: 32px" @click="showDisc = true"><Icon name="percent" :size="15" />{{ hasDiscount ? discountLabel || 'Diskon' : 'Tambah diskon' }}</button>
+          <span v-if="cart.totals.discount" style="color: var(--success); font-weight: 700">− {{ rp(cart.totals.discount) }}</span>
+        </div>
+        <div v-if="cart.totals.service" class="num" style="display: flex; justify-content: space-between; font-size: 14px; color: var(--muted)"><span>Service {{ cart.rules.serviceRate }}%</span><span>{{ rp(cart.totals.service) }}</span></div>
+        <div v-if="cart.taxRate" class="num" style="display: flex; justify-content: space-between; font-size: 14px; color: var(--muted)"><span>Pajak (PB1) {{ cart.taxRate }}%</span><span>{{ rp(cart.totals.tax) }}</span></div>
+        <div v-if="cart.totals.rounding" class="num" style="display: flex; justify-content: space-between; font-size: 14px; color: var(--muted)"><span>Pembulatan</span><span>{{ cart.totals.rounding > 0 ? '' : '− ' }}{{ rp(Math.abs(cart.totals.rounding)) }}</span></div>
         <div class="num" style="display: flex; justify-content: space-between; align-items: baseline; margin-top: 4px"><span style="font-weight: 600">Total</span><span style="font-size: 24px; font-weight: 800; letter-spacing: -0.01em">{{ rp(cart.totals.total) }}</span></div>
         <div style="display: flex; gap: 8px; margin-top: 8px">
-          <button :disabled="!cart.lines.length" aria-label="Kosongkan pesanan" class="press" :style="{ width: '52px', minHeight: '52px', borderRadius: '14px', border: '1px solid var(--border)', background: 'var(--surface)', display: 'grid', placeItems: 'center', opacity: cart.lines.length ? 1 : 0.45 }" @click="cart.clear()"><Icon name="trash" /></button>
-          <button :disabled="!cart.lines.length" class="press num" :style="{ flex: 1, minHeight: '52px', borderRadius: '14px', border: 0, background: 'var(--accent)', color: 'var(--on-accent)', fontWeight: 700, fontSize: '16px', opacity: cart.lines.length ? 1 : 0.45 }" @click="openPay">Bayar {{ rp(cart.totals.total) }}</button>
+          <button :disabled="!cart.lines.length && !cart.discount" aria-label="Kosongkan item baru" class="press" :style="{ width: '52px', minHeight: '52px', borderRadius: '14px', border: '1px solid var(--border)', background: 'var(--surface)', display: 'grid', placeItems: 'center', opacity: cart.lines.length || cart.discount ? 1 : 0.45 }" @click="cart.target ? (cart.lines = []) : cart.clear()"><Icon name="trash" /></button>
+          <button :disabled="!canPay" class="press num" :style="{ flex: 1, minHeight: '52px', borderRadius: '14px', border: 0, background: 'var(--accent)', color: 'var(--on-accent)', fontWeight: 700, fontSize: '16px', opacity: canPay ? 1 : 0.45 }" @click="openPay">Bayar {{ rp(cart.totals.total) }}</button>
         </div>
       </div>
     </aside>
   </div>
 
-  <div v-if="cart.lines.length && !cartOpen" class="cartbar" style="position: fixed; left: 12px; right: 12px; bottom: 84px; z-index: 30">
+  <div v-if="(cart.lines.length || cart.target) && !cartOpen" class="cartbar" style="position: fixed; left: 12px; right: 12px; bottom: 84px; z-index: 30">
     <button class="press num" style="width: 100%; min-height: 60px; padding: 0 18px; border-radius: 16px; border: 0; background: var(--accent); color: var(--on-accent); display: flex; align-items: center; justify-content: space-between; font-weight: 700; font-size: 16px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2)" @click="cartOpen = true">
       <span>Lihat pesanan · {{ nextLabel }}</span><span>{{ rp(cart.totals.total) }}</span>
     </button>
@@ -352,7 +512,29 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
     </div>
   </Sheet>
   <OptionDialog v-if="optFor" :product="optFor" @close="optFor = null" @add="addFromDialog" />
-  <PayDialog v-if="showPay" :total="cart.totals.total" :busy="paying" allow-save @close="showPay = false" @pay="submit" @save="submit()" />
+  <PayDialog v-if="showPay" :total="cart.totals.total" :busy="paying" :allow-save="!cart.target || cart.lines.length > 0" @close="showPay = false" @pay="submit" @save="submit()" />
+  <DiscountDialog v-if="showDisc" :subtotal="cart.totals.subtotal" :rate="cart.target ? cart.target.discountRate : cart.discount?.rate" :amount="cart.target ? cart.target.discount : cart.discount?.amount" :note="cart.target ? cart.target.discountNote : cart.discount?.note" :can-approve="!!pos.cfg?.canApprove" @close="showDisc = false" @save="applyDiscount" @remove="removeDiscount" />
+  <VoidDialog v-if="voidFor" :item="voidFor" :can-approve="!!pos.cfg?.canApprove" @close="voidFor = null" @save="doVoid" />
+  <Sheet v-if="showBills" title="Tagihan terbuka" subtitle="Pesanan yang belum dibayar" :width="520" :z="62" @close="showBills = false">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <button v-for="o in bills" :key="o.id" class="card hov press" style="padding: 12px 14px; display: flex; align-items: center; gap: 12px; text-align: left" @click="continueBill(o)">
+        <span style="flex: 1; min-width: 0">
+          <span class="num" style="font-weight: 800">{{ o.type === 'DINE_IN' ? 'Meja ' + o.tableNo : 'Take away' }} · {{ o.no.slice(-4) }}</span>
+          <span style="display: block; font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ o.items.map((i) => i.qty + '× ' + i.name).join(', ') }}</span>
+        </span>
+        <b class="num">{{ rp(o.total) }}</b>
+      </button>
+      <p v-if="!bills.length" style="margin: 0; padding: 24px 0; text-align: center; color: var(--muted)">Tidak ada tagihan yang belum dibayar.</p>
+    </div>
+  </Sheet>
+  <Sheet v-if="tableAsk" :title="'Meja ' + tableAsk.table.name + ' masih punya tagihan'" subtitle="Tambahkan ke tagihan yang ada atau buat pesanan terpisah" :width="460" :z="66" @close="tableAsk = null">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <button v-for="o in tableAsk.orders" :key="o.id" class="btn btn-primary press" style="min-height: 56px; justify-content: space-between" @click="continueBill(o)">
+        <span>Tambah ke tagihan {{ o.no.slice(-4) }}</span><span class="num">{{ rp(o.total) }}</span>
+      </button>
+      <button class="btn press" style="min-height: 52px" @click="newAtTable(tableAsk.table)">Pesanan baru terpisah di meja ini</button>
+    </div>
+  </Sheet>
   <ReceiptDialog v-if="receipt" :order="receipt" @close="receipt = null" @primary="receipt = null" />
 </template>
 

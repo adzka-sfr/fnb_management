@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { calcTotals } from '../lib/format';
-import { useSession } from './session';
+import type { Order } from '../lib/types';
+import { usePosConfig } from './posConfig';
 
 export interface CartLine {
   key: string; // produk + opsi + catatan; item sama digabung
@@ -13,15 +14,34 @@ export interface CartLine {
   note: string;
   options: { groupId: string; optionIds: string[] }[];
 }
+export interface CartDiscount {
+  rate: number; // persen; 0 = pakai nominal
+  amount: number;
+  note: string;
+}
 
 export const useCart = defineStore('cart', () => {
   const lines = ref<CartLine[]>([]);
   const orderType = ref<'DINE_IN' | 'TAKE_AWAY'>('DINE_IN');
   const tableNo = ref('');
+  const discount = ref<CartDiscount | null>(null);
+  /** Open bill: pesanan belum dibayar yang sedang dilanjutkan (item baru ditambahkan ke sini). */
+  const target = ref<Order | null>(null);
 
-  const session = useSession();
-  const taxRate = computed(() => session.me?.outlet?.taxRate ?? 0);
-  const totals = computed(() => calcTotals(lines.value, taxRate.value));
+  const pos = usePosConfig();
+  const rules = computed(() => ({
+    taxRate: target.value?.taxRate ?? pos.cfg?.taxRate ?? 0,
+    serviceRate: target.value?.serviceRate ?? pos.cfg?.serviceRate ?? 0,
+    roundTo: pos.cfg?.roundTo ?? 0,
+    roundMode: pos.cfg?.roundMode ?? 'nearest',
+  }));
+  const taxRate = computed(() => rules.value.taxRate);
+  /** Untuk open bill: item lama + item baru dihitung bersama, diskon ikut pesanan. */
+  const totals = computed(() => {
+    const old = (target.value?.items ?? []).map((i) => ({ unit: i.unitPrice, qty: i.qty }));
+    const disc = target.value ? { rate: target.value.discountRate ?? 0, amount: target.value.discountRate ? 0 : (target.value.discount ?? 0) } : discount.value ? { rate: discount.value.rate, amount: discount.value.amount } : {};
+    return calcTotals([...old, ...lines.value], rules.value, disc);
+  });
   const itemCount = computed(() => lines.value.reduce((a, l) => a + l.qty, 0));
   const qtyOf = (productId: string) => lines.value.filter((l) => l.productId === productId).reduce((a, l) => a + l.qty, 0);
 
@@ -36,6 +56,15 @@ export const useCart = defineStore('cart', () => {
   function clear() {
     lines.value = [];
     tableNo.value = '';
+    discount.value = null;
+    target.value = null;
   }
-  return { lines, orderType, tableNo, taxRate, totals, itemCount, qtyOf, add, setQty, clear };
+  function continueOrder(o: Order) {
+    lines.value = [];
+    discount.value = null;
+    target.value = o;
+    orderType.value = o.type;
+    tableNo.value = o.tableNo ?? '';
+  }
+  return { lines, orderType, tableNo, discount, target, rules, taxRate, totals, itemCount, qtyOf, add, setQty, clear, continueOrder };
 });

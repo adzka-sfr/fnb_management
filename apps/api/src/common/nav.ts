@@ -8,40 +8,46 @@ export interface NavNode {
   icon: string;
   feature?: string; // kode fitur; kosong = selalu ada (selama salah satu anaknya ada)
   lock?: boolean; // wajib tampil, tidak bisa disembunyikan
-  ownerOnly?: boolean; // hanya pemilik
-  kasirDefault?: boolean; // akses kasir bawaan
+  ownerOnly?: boolean; // hanya pemilik, tidak bisa diberikan ke peran lain
+  roles?: StaffRole[]; // peran karyawan yang boleh membuka secara bawaan (pemilik bisa mengubah)
   kids?: NavNode[];
 }
 
+/** Peran karyawan (selain pemilik) yang aksesnya diatur di Menu navigasi. */
+export const STAFF_ROLES = ['kasir', 'manajer', 'pelayan', 'dapur', 'gudang'] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+export const STAFF_ROLE_LABEL: Record<StaffRole, string> = { kasir: 'Kasir', manajer: 'Manajer', pelayan: 'Pelayan', dapur: 'Dapur', gudang: 'Gudang' };
+
 export const NAV: NavNode[] = [
-  { id: 'pos', label: 'Kasir', icon: 'pos', feature: 'POS', lock: true, kasirDefault: true },
-  { id: 'orders', label: 'Pesanan', icon: 'orders', feature: 'ORDERS', kasirDefault: true },
-  { id: 'kitchen', label: 'Dapur', icon: 'kitchen', feature: 'KDS' },
+  { id: 'pos', label: 'Kasir', icon: 'pos', feature: 'POS', lock: true, roles: ['kasir', 'manajer', 'pelayan'] },
+  { id: 'orders', label: 'Pesanan', icon: 'orders', feature: 'ORDERS', roles: ['kasir', 'manajer', 'pelayan'] },
+  { id: 'kitchen', label: 'Dapur', icon: 'kitchen', feature: 'KDS', roles: ['dapur', 'manajer', 'pelayan'] },
+  { id: 'shift', label: 'Kas & shift', icon: 'cash', feature: 'CASH_SHIFT', roles: ['kasir', 'manajer'] },
   {
     id: 'inventory',
     label: 'Inventori',
     icon: 'inventory',
     kids: [
-      { id: 'stock', label: 'Stok menu', icon: 'stock', feature: 'INVENTORY', kasirDefault: true },
-      { id: 'ingredients', label: 'Bahan baku', icon: 'box', feature: 'INGREDIENTS', kasirDefault: true },
-      { id: 'supplier', label: 'Supplier', icon: 'supplier', feature: 'SUPPLIER' },
-      { id: 'opname', label: 'Stok opname', icon: 'opname', feature: 'STOCK_OPNAME' },
+      { id: 'stock', label: 'Stok menu', icon: 'stock', feature: 'INVENTORY', roles: ['kasir', 'manajer', 'dapur', 'gudang'] },
+      { id: 'ingredients', label: 'Bahan baku', icon: 'box', feature: 'INGREDIENTS', roles: ['kasir', 'manajer', 'dapur', 'gudang'] },
+      { id: 'supplier', label: 'Supplier', icon: 'supplier', feature: 'SUPPLIER', roles: ['manajer', 'gudang'] },
+      { id: 'opname', label: 'Stok opname', icon: 'opname', feature: 'STOCK_OPNAME', roles: ['manajer', 'gudang'] },
     ],
   },
-  { id: 'tables', label: 'Meja', icon: 'tables', feature: 'TABLE_ORDER' },
-  { id: 'members', label: 'Member', icon: 'members', feature: 'MEMBER', kasirDefault: true },
-  { id: 'promo', label: 'Promo', icon: 'promo', feature: 'PROMO' },
-  { id: 'summary', label: 'Ringkasan', icon: 'summary', feature: 'REPORT_BASIC', kasirDefault: true },
-  { id: 'reports', label: 'Laporan', icon: 'reports', feature: 'REPORT' },
+  { id: 'tables', label: 'Meja', icon: 'tables', feature: 'TABLE_ORDER', roles: ['manajer', 'pelayan'] },
+  { id: 'members', label: 'Member', icon: 'members', feature: 'MEMBER', roles: ['kasir', 'manajer'] },
+  { id: 'promo', label: 'Promo', icon: 'promo', feature: 'PROMO', roles: ['manajer'] },
+  { id: 'summary', label: 'Ringkasan', icon: 'summary', feature: 'REPORT_BASIC', roles: ['kasir', 'manajer'] },
+  { id: 'reports', label: 'Laporan', icon: 'reports', feature: 'REPORT', roles: ['manajer'] },
+  { id: 'audit', label: 'Jejak aktivitas', icon: 'shield', feature: 'AUDIT_LOG', roles: ['manajer'] },
   { id: 'staff', label: 'Karyawan', icon: 'staff', feature: 'STAFF' },
   {
     id: 'catalog',
     label: 'Menu & harga',
     icon: 'catalog',
-    ownerOnly: true,
     kids: [
-      { id: 'products', label: 'Daftar menu', icon: 'products', feature: 'MENU' },
-      { id: 'optset', label: 'Opsi menu', icon: 'optset', feature: 'MENU_MODIFIER' },
+      { id: 'products', label: 'Daftar menu', icon: 'products', feature: 'MENU', roles: ['manajer'] },
+      { id: 'optset', label: 'Opsi menu', icon: 'optset', feature: 'MENU_MODIFIER', roles: ['manajer'] },
     ],
   },
   {
@@ -52,8 +58,9 @@ export const NAV: NavNode[] = [
     ownerOnly: true,
     kids: [
       { id: 'theme', label: 'Tampilan & tema', icon: 'theme', feature: 'THEME', lock: true },
-      { id: 'navset', label: 'Menu navigasi', icon: 'menuset', feature: 'NAV_CONFIG', lock: true },
+      { id: 'navset', label: 'Menu & hak akses', icon: 'menuset', feature: 'NAV_CONFIG', lock: true },
       { id: 'outlet', label: 'Info outlet', icon: 'outlet', feature: 'OUTLET_SETTINGS', lock: true },
+      { id: 'billing', label: 'Pajak, service & bayar', icon: 'cash', feature: 'BILLING', lock: true },
       { id: 'receipt', label: 'Desain struk', icon: 'printer', feature: 'RECEIPT_DESIGN', lock: true },
       { id: 'accounts', label: 'Akun karyawan', icon: 'staff', feature: 'ACCOUNTS', lock: true },
       { id: 'devices', label: 'Perangkat', icon: 'device', feature: 'DEVICES', lock: true },
@@ -70,6 +77,9 @@ export const FEATURES: { code: string; name: string; stage: number; core?: boole
   { code: 'MENU', name: 'Kelola menu, kategori, harga', stage: 1 },
   { code: 'MENU_MODIFIER', name: 'Opsi menu (ukuran, gula, topping)', stage: 1 },
   { code: 'REPORT_BASIC', name: 'Ringkasan penjualan hari ini', stage: 1 },
+  { code: 'BILLING', name: 'Pajak, service charge, pembulatan, metode bayar', stage: 1, core: true },
+  { code: 'CASH_SHIFT', name: 'Kas & shift', stage: 2, description: 'Buka/tutup kas, kas masuk/keluar, selisih, laporan X/Z' },
+  { code: 'AUDIT_LOG', name: 'Jejak aktivitas', stage: 2, description: 'Catatan void, diskon, batal, dan kas dengan penyetuju' },
   { code: 'THEME', name: 'Pengaturan tampilan', stage: 1, core: true },
   { code: 'NAV_CONFIG', name: 'Pengaturan menu navigasi', stage: 1, core: true },
   { code: 'OUTLET_SETTINGS', name: 'Info outlet', stage: 1, core: true },
@@ -86,7 +96,7 @@ export const FEATURES: { code: string; name: string; stage: number; core?: boole
   { code: 'TABLE_ORDER', name: 'Meja dan denah', stage: 1, description: 'Pemilik membuat daftar meja dan denah; kasir memilih meja untuk dine-in' },
   { code: 'MEMBER', name: 'Member', stage: 6 },
   { code: 'PROMO', name: 'Promo dan voucher', stage: 6 },
-  { code: 'REPORT', name: 'Laporan lanjut', stage: 7 },
+  { code: 'REPORT', name: 'Laporan penjualan', stage: 2, description: 'Per hari, per jam, per metode bayar, menu terlaris, per kasir' },
   { code: 'STAFF', name: 'Karyawan', stage: 7 },
 ];
 
@@ -96,41 +106,58 @@ for (const n of NAV) {
   for (const k of n.kids ?? []) NAV_INDEX[k.id] = { ...k, parent: n.id };
 }
 
-/** Menu yang bisa dibuka akun dapur (tetap harus aktif di paket dan tidak disembunyikan). */
-export const DAPUR_MENUS = ['kitchen', 'stock', 'ingredients'];
 
 export interface NavConfig {
   order: string[]; // urutan menu tingkat atas
   hidden: Record<string, boolean>;
-  kasirAllow: Record<string, boolean>;
+  roleAllow: Record<StaffRole, Record<string, boolean>>; // menu yang boleh dibuka tiap peran karyawan
   bottomPick: string[]; // 4 menu bar bawah HP
 }
 
-export function defaultNavConfig(): NavConfig {
-  const kasirAllow: Record<string, boolean> = {};
+function defaultAllow(role: StaffRole): Record<string, boolean> {
+  const out: Record<string, boolean> = {};
   for (const id of Object.keys(NAV_INDEX)) {
     const n = NAV_INDEX[id];
     const parent = n.parent ? NAV_INDEX[n.parent] : undefined;
-    kasirAllow[id] = !n.ownerOnly && !parent?.ownerOnly && (n.kasirDefault ?? !!n.kids);
+    out[id] = !n.ownerOnly && !parent?.ownerOnly && (n.kids ? true : !!n.roles?.includes(role));
   }
+  return out;
+}
+
+export function defaultNavConfig(): NavConfig {
+  const roleAllow = Object.fromEntries(STAFF_ROLES.map((r) => [r, defaultAllow(r)])) as NavConfig['roleAllow'];
   return {
     order: NAV.map((n) => n.id),
     hidden: {},
-    kasirAllow,
+    roleAllow,
     bottomPick: ['pos', 'orders', 'summary', 'products'],
   };
 }
 
-export function normalizeNavConfig(raw: Partial<NavConfig> | null | undefined): NavConfig {
+export function normalizeNavConfig(raw: (Partial<NavConfig> & { kasirAllow?: Record<string, boolean> }) | null | undefined): NavConfig {
   const def = defaultNavConfig();
   if (!raw) return def;
   const known = new Set(NAV.map((n) => n.id));
   const order = (raw.order ?? []).filter((id) => known.has(id));
-  for (const id of def.order) if (!order.includes(id)) order.push(id);
+  // menu baru disisipkan di posisi bawaannya, bukan selalu di akhir
+  for (const [i, id] of def.order.entries()) {
+    if (order.includes(id)) continue;
+    const before = def.order.slice(0, i).reverse().find((x) => order.includes(x));
+    order.splice(before ? order.indexOf(before) + 1 : 0, 0, id);
+  }
   const hidden: Record<string, boolean> = {};
   for (const [k, v] of Object.entries(raw.hidden ?? {})) if (NAV_INDEX[k] && !NAV_INDEX[k].lock) hidden[k] = !!v;
-  const kasirAllow = { ...def.kasirAllow };
-  for (const [k, v] of Object.entries(raw.kasirAllow ?? {})) if (NAV_INDEX[k]) kasirAllow[k] = !!v;
+  const roleAllow = def.roleAllow;
+  // format lama: kasirAllow saja
+  const saved: Partial<Record<StaffRole, Record<string, boolean>>> = { ...(raw.roleAllow ?? {}) };
+  if (!saved.kasir && raw.kasirAllow) saved.kasir = raw.kasirAllow;
+  for (const r of STAFF_ROLES) {
+    for (const [k, v] of Object.entries(saved[r] ?? {})) {
+      const n = NAV_INDEX[k];
+      const parent = n?.parent ? NAV_INDEX[n.parent] : undefined;
+      if (n && !n.ownerOnly && !parent?.ownerOnly) roleAllow[r][k] = !!v;
+    }
+  }
   const bottomPick = (raw.bottomPick ?? def.bottomPick).filter((id) => NAV_INDEX[id] && !NAV_INDEX[id].kids).slice(0, 4);
-  return { order, hidden, kasirAllow, bottomPick: bottomPick.length ? bottomPick : def.bottomPick };
+  return { order, hidden, roleAllow, bottomPick: bottomPick.length ? bottomPick : def.bottomPick };
 }

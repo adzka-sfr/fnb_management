@@ -46,6 +46,9 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pe
 | Kasir Rina Putri | PIN `1234` |
 | Kasir Dimas Arya | PIN `5678` |
 | Dapur Bayu | PIN `2468` |
+| Manajer Sari *(Tahap 2)* | PIN `9999` (juga PIN persetujuan void, diskon, batal, kas keluar) |
+| Pelayan Joko *(Tahap 2)* | PIN `1111` |
+| Gudang Wawan *(Tahap 2)* | PIN `3333` |
 
 ## 4. Checklist tes
 
@@ -160,6 +163,55 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pe
 - [ ] Catat **Masuk**, **Pakai**, **Terbuang**, **Hitung ulang**; pratinjau "Stok menjadi …"; pemakaian melebihi stok ditolak
 - [ ] Riwayat menampilkan siapa, kapan, catatan, dan stok setelahnya; bahan menipis/habis muncul di lonceng
 
+**Tahap 2: kasir operasional** *(baru, branch `claude/tahap2-kasir-operasional`)*
+
+Persiapan: `git fetch && git checkout claude/tahap2-kasir-operasional && git pull`, lalu `npm install` dan `npm run db:setup` (menambah tabel kas/shift dan jejak aktivitas, akun Sari/Joko/Wawan, dan fitur Tahap 2 di paket). Data lama tidak dihapus.
+
+*Pajak, service, pembulatan, metode bayar* (Pengaturan › Pajak, service & bayar)
+- [ ] Isi Pajak 10%, Service 5%, Pembulatan Rp 500 terdekat; kotak "Contoh di struk" langsung berubah
+- [ ] Nyalakan QRIS dan unggah gambar QRIS outlet; nyalakan Transfer dan isi info rekening
+- [ ] Nyalakan **Wajib buka kas sebelum menerima pembayaran**
+- [ ] Info outlet tidak lagi berisi pajak (pindah ke halaman ini)
+
+*Satu shift penuh* (masuk sebagai kasir Rina di perangkat kasir)
+- [ ] Bayar sebelum buka kas: layar bayar menampilkan "Kas belum dibuka" + tombol **Buka kas sekarang**
+- [ ] Kas & shift › Buka kas dengan modal Rp 200.000
+- [ ] Pesanan dengan topping (Kopi Susu Gula Aren Large + Extra shot): keranjang menampilkan Subtotal, Service 5%, Pajak 10%, Pembulatan, Total
+- [ ] **Tambah diskon** 10% dengan alasan › Bayar › muncul **Persetujuan manajer**: PIN salah ditolak, PIN Sari `9999` diterima
+- [ ] Bayar campuran: pilih QRIS, isi Rp 10.000 › "Tambah QRIS…, lanjut bayar sisa" › Tunai › Uang pas › Selesaikan. Struk menampilkan diskon, service, pajak, pembulatan, QRIS dan Tunai
+- [ ] Bayar dengan Kartu debit / Transfer (isi no. referensi); metode yang dimatikan pemilik tidak muncul
+- [ ] Cetak struk ke printer thermal (58/80 mm sesuai Desain struk)
+
+*Open bill (tagihan terbuka)*
+- [ ] Dine-in Meja 2 › Bayar › **Simpan pesanan, bayar nanti**
+- [ ] Pilih Meja 2 lagi untuk pesanan baru: muncul pilihan **Tambah ke tagihan …** atau **Pesanan baru terpisah**
+- [ ] Tambah item ke tagihan, simpan: dapur menampilkan item itu dengan label **Tambahan baru** dan kartu kembali ke antrean
+- [ ] Tombol **Tagihan terbuka** di keranjang menampilkan semua tagihan belum dibayar; Pesanan › detail › **Tambah / ubah** membuka tagihan di kasir
+
+*Void dan batal dengan PIN manajer*
+- [ ] Di tagihan terbuka, ketuk ikon void pada item › pilih jumlah dan alasan › PIN manajer › item berkurang dan stok kembali
+- [ ] Pesanan › Batalkan (belum dibayar maupun lunas) sebagai kasir meminta PIN manajer; sebagai manajer/pemilik tidak diminta
+- [ ] Pemilik bisa menyetujui dengan **kata sandi pemilik** (tautan "Pemilik? Pakai kata sandi" di dialog PIN)
+- [ ] PIN salah 5 kali: dialog terkunci 5 menit
+
+*Kas masuk/keluar dan tutup kas*
+- [ ] Kas & shift › **Kas masuk** (tambah receh) tanpa PIN; **Kas keluar** (beli es batu) meminta PIN manajer
+- [ ] **Laporan X** bisa dicetak kapan saja; kasir tidak melihat "seharusnya di laci" (hitung buta), manajer/pemilik melihat
+- [ ] **Tutup kas**: isi jumlah lembar per pecahan + koin › Laporan Z menampilkan seharusnya, dihitung, dan **selisih** (lebih/kurang); cetak
+- [ ] Riwayat shift menampilkan selisih tiap shift; buka laporan Z lama
+
+*Laporan dan jejak aktivitas* (pemilik atau manajer Sari)
+- [ ] **Laporan**: Hari ini, Kemarin, 7 hari, Bulan ini, 30 hari, atau tanggal bebas; ringkasan, per hari, per jam (jam paling ramai), metode bayar, menu terlaris, per kasir; **Unduh CSV** terbuka di Excel
+- [ ] **Jejak aktivitas**: void, batal, diskon, kas masuk/keluar, buka/tutup kas, dengan pelaku dan **disetujui oleh**; filter jenis dan tanggal
+
+*Peran dan hak akses*
+- [ ] Akun karyawan › **Akun karyawan** baru dengan peran Kasir, Manajer, Pelayan, Dapur, atau Gudang
+- [ ] Pengaturan › **Menu & hak akses** › "Atur akses untuk" Kasir/Manajer/Pelayan/Dapur/Gudang; pratinjau bar bawah per peran
+- [ ] Masuk sebagai Sari (manajer): ada Laporan, Jejak aktivitas, Kas & shift, Menu & harga; tidak ada Pengaturan. Diskon/void tanpa PIN
+- [ ] Masuk sebagai Joko (pelayan): Kasir, Pesanan, Dapur, Meja; tidak ada Kas & shift dan Laporan
+- [ ] Masuk sebagai Wawan (gudang): hanya Inventori (Stok menu, Bahan baku)
+- [ ] Keamanan: menit keluar otomatis untuk Manajer, Pelayan, Gudang
+
 ## 5. Asumsi dari catatan uji
 
 - **Perangkat unik**: link aktivasi hanya bisa dipakai satu perangkat dan berlaku 24 jam. Perangkat yang sedang aktif tidak bisa "dipinjam" lewat link yang sama; untuk perangkat pengganti, buat link baru (yang lama otomatis dicabut). Pemilik yang masuk dengan email di perangkat baru juga mendaftarkan perangkat itu.
@@ -169,4 +221,8 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pe
 - **Realtime** memakai WebSocket (socket.io) lewat alamat yang sama (/api/socket.io). Bila koneksi putus, layar tetap memuat ulang tiap 10-20 detik sebagai cadangan.
 - **Stok** di tahap ini adalah stok menu siap jual (mis. roti, botolan). Stok bahan baku dengan resep tetap di Tahap 5. Hanya pemilik yang bisa mengubah stok; kasir dan dapur bisa melihat.
 - **Akun dapur** melihat antrean semua pesanan hari ini (termasuk yang belum dibayar) dan menandai selesai. Kasir tidak melihat menu Dapur kecuali pemilik mengizinkannya di Menu navigasi.
+- **Kas & shift (Tahap 2)**: satu laci kas per outlet, satu shift terbuka pada satu waktu (semua kasir di outlet itu memakai shift yang sama). Penjualan masuk ke shift yang terbuka saat pembayaran diterima. Pesanan lunas yang dibatalkan di shift yang sama tidak dihitung sebagai penjualan tunai.
+- **Hitung urutan harga (Tahap 2)**: subtotal − diskon, + service, pajak dari (subtotal − diskon + service), lalu total dibulatkan. Tagihan terbuka memakai pajak/service saat pesanan dibuat.
+- **Persetujuan manajer (Tahap 2)**: void, diskon, batal pesanan, dan kas keluar oleh kasir/pelayan perlu PIN manajer (atau kata sandi pemilik). Pemilik dan manajer menyetujui tindakannya sendiri. Semua tercatat di Jejak aktivitas.
+- **Printer thermal & laci kas (Tahap 2)**: struk dicetak lewat dialog cetak browser ke printer thermal yang terpasang di komputer/tablet (pilih ukuran kertas 58/80 mm). Laci kas terbuka otomatis bila diatur di driver printer ("open cash drawer" saat mencetak). Cetak langsung tanpa dialog (ESC/POS lewat USB/Bluetooth) belum dibuat karena perlu diuji dengan printer fisik.
 - **Favorit** diganti **Signature**; menu yang dulu favorit otomatis menjadi Signature.

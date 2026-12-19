@@ -47,6 +47,10 @@ export class SettingsService {
     return normalizeKitchen(await this.get<KitchenSetting>(tenantId, 'kitchen'));
   }
 
+  async getPayments(tenantId: string): Promise<PaymentSetting> {
+    return normalizePayments(await this.get<PaymentSetting>(tenantId, 'payments'));
+  }
+
   async getReceipt(tenantId: string): Promise<ReceiptDesign> {
     const saved = await this.get<ReceiptDesign>(tenantId, 'receipt');
     if (saved) return normalizeReceipt(saved);
@@ -61,8 +65,11 @@ export interface Security {
   owner: number; // menit; 0 = mati
   cashier: number;
   kitchen: number;
+  manager: number;
+  waiter: number;
+  warehouse: number;
 }
-export const DEFAULT_SECURITY: Security = { owner: 30, cashier: 15, kitchen: 0 };
+export const DEFAULT_SECURITY: Security = { owner: 30, cashier: 15, kitchen: 0, manager: 30, waiter: 15, warehouse: 30 };
 const mins = (v: unknown, def: number) => {
   const n = Number(v ?? def);
   return Number.isFinite(n) ? Math.min(720, Math.max(0, Math.round(n))) : def;
@@ -74,6 +81,9 @@ export function normalizeSecurity(raw: (Partial<Security> & { idleMinutes?: numb
     owner: mins(raw?.owner ?? legacy, DEFAULT_SECURITY.owner),
     cashier: mins(raw?.cashier ?? legacy, DEFAULT_SECURITY.cashier),
     kitchen: mins(raw?.kitchen, DEFAULT_SECURITY.kitchen),
+    manager: mins(raw?.manager, DEFAULT_SECURITY.manager),
+    waiter: mins(raw?.waiter, DEFAULT_SECURITY.waiter),
+    warehouse: mins(raw?.warehouse, DEFAULT_SECURITY.warehouse),
   };
 }
 /** Menit keluar otomatis untuk satu akun: pengaturan akun menang, lalu pengaturan peran. */
@@ -81,6 +91,9 @@ export function idleFor(sec: Security, role: string, override: number | null | u
   if (override != null) return mins(override, 0);
   if (role === 'OWNER') return sec.owner;
   if (role === 'KITCHEN') return sec.kitchen;
+  if (role === 'MANAGER') return sec.manager;
+  if (role === 'WAITER') return sec.waiter;
+  if (role === 'WAREHOUSE') return sec.warehouse;
   return sec.cashier;
 }
 
@@ -159,5 +172,33 @@ export function normalizeReceipt(raw: Partial<ReceiptDesign> | null | undefined,
     showNotes: bool('showNotes'),
     showPayment: bool('showPayment'),
     footer: String(r.footer ?? '').slice(0, 255),
+  };
+}
+
+// ===== Metode pembayaran yang dipakai outlet =====
+export const PAY_METHODS = ['CASH', 'QRIS', 'DEBIT', 'CREDIT', 'TRANSFER', 'OTHER'] as const;
+export type PayMethod = (typeof PAY_METHODS)[number];
+export const PAY_LABEL: Record<PayMethod, string> = { CASH: 'Tunai', QRIS: 'QRIS', DEBIT: 'Kartu debit', CREDIT: 'Kartu kredit', TRANSFER: 'Transfer bank', OTHER: 'Lainnya' };
+export interface PaymentSetting {
+  methods: Record<PayMethod, boolean>;
+  transferInfo: string; // mis. "BCA 123456 a.n. Kopi Senja", tampil di layar bayar
+  qrisImage: string | null; // URL gambar QRIS statis
+  requireRef: boolean; // wajib isi no. referensi untuk kartu/transfer
+}
+export const DEFAULT_PAYMENTS: PaymentSetting = {
+  methods: { CASH: true, QRIS: true, DEBIT: true, CREDIT: false, TRANSFER: true, OTHER: false },
+  transferInfo: '',
+  qrisImage: null,
+  requireRef: false,
+};
+export function normalizePayments(raw: Partial<PaymentSetting> | null | undefined): PaymentSetting {
+  const methods = { ...DEFAULT_PAYMENTS.methods };
+  for (const m of PAY_METHODS) if (raw?.methods && typeof raw.methods[m] === 'boolean') methods[m] = raw.methods[m];
+  methods.CASH = true; // tunai selalu ada
+  return {
+    methods,
+    transferInfo: String(raw?.transferInfo ?? '').slice(0, 200),
+    qrisImage: typeof raw?.qrisImage === 'string' && raw.qrisImage.startsWith('/uploads/') ? raw.qrisImage : null,
+    requireRef: !!raw?.requireRef,
   };
 }

@@ -1,15 +1,16 @@
+import { STAFF_DB_ROLES } from '../common/auth-user';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { BadRequestException, Body, Controller, Delete, Get, Post, Put, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as bcrypt from 'bcryptjs';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, IsArray, IsObject } from 'class-validator';
-import { SettingsService, normalizeTheme, normalizeReceipt, normalizeSecurity, normalizeKitchen } from './settings.service';
+import { SettingsService, normalizeTheme, normalizeReceipt, normalizeSecurity, normalizeKitchen, normalizePayments, PAY_METHODS } from './settings.service';
 import { imageUpload } from '../common/upload';
-import { AccessService } from '../access/access.service';
+import { AccessService, type NavRole } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CurrentUser, Menu, Roles } from '../common/auth-user';
 import type { AuthUser } from '../common/auth-user';
-import { NAV, NavConfig, normalizeNavConfig } from '../common/nav';
+import { NAV, NavConfig, normalizeNavConfig, STAFF_ROLES, STAFF_ROLE_LABEL } from '../common/nav';
 
 class ThemeDto {
   @IsIn(['light', 'dark']) mode: 'light' | 'dark';
@@ -20,7 +21,8 @@ class ThemeDto {
 class NavDto {
   @IsArray() order: string[];
   @IsObject() hidden: Record<string, boolean>;
-  @IsObject() kasirAllow: Record<string, boolean>;
+  @IsOptional() @IsObject() roleAllow?: Record<string, Record<string, boolean>>;
+  @IsOptional() @IsObject() kasirAllow?: Record<string, boolean>;
   @IsArray() bottomPick: string[];
 }
 
@@ -28,7 +30,7 @@ class OutletDto {
   @IsString() @Length(1, 120) name: string;
   @IsOptional() @IsString() @Length(0, 255) address?: string;
   @IsOptional() @IsString() @Length(0, 30) phone?: string;
-  @IsInt() @Min(0) @Max(100) taxRate: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100) taxRate?: number; // sekarang diatur di Pajak, service & bayar
 }
 
 class ReceiptDto {
@@ -59,6 +61,9 @@ class SecurityDto {
   @IsInt() @Min(0) @Max(720) owner: number;
   @IsInt() @Min(0) @Max(720) cashier: number;
   @IsInt() @Min(0) @Max(720) kitchen: number;
+  @IsOptional() @IsInt() @Min(0) @Max(720) manager?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(720) waiter?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(720) warehouse?: number;
   /** pengaturan khusus per akun: userId -> menit, atau null untuk ikut peran */
   @IsOptional() @IsObject() overrides?: Record<string, number | null>;
 }
@@ -66,6 +71,17 @@ class SecurityDto {
 class KitchenDto {
   @IsInt() @Min(1) @Max(240) warnMinutes: number;
   @IsInt() @Min(1) @Max(480) dangerMinutes: number;
+}
+
+class BillingDto {
+  @IsInt() @Min(0) @Max(100) taxRate: number;
+  @IsInt() @Min(0) @Max(100) serviceRate: number;
+  @IsIn([0, 100, 500, 1000]) roundTo: number;
+  @IsIn(['nearest', 'down', 'up']) roundMode: string;
+  @IsBoolean() requireShift: boolean;
+  @IsObject() methods: Record<string, boolean>;
+  @IsOptional() @IsString() @Length(0, 200) transferInfo?: string;
+  @IsOptional() @IsBoolean() requireRef?: boolean;
 }
 
 class PasswordDto {
@@ -100,11 +116,17 @@ export class SettingsController {
         .map((k) => ({ id: k.id, label: k.label, icon: k.icon, lock: !!k.lock })),
       available: n.kids ? n.kids.some((k) => !k.feature || features.has(k.feature)) : !n.feature || features.has(n.feature),
     })).filter((n) => n.available);
-    const preview = (role: 'owner' | 'kasir') => {
+    const preview = (role: NavRole) => {
       const tree = this.access.tree(role, features, cfg);
       return { tree, bottom: this.access.bottom(tree, cfg) };
     };
-    return { nodes, config: cfg, preview: { owner: preview('owner'), kasir: preview('kasir') } };
+    const roles = ['owner', ...STAFF_ROLES] as NavRole[];
+    return {
+      nodes,
+      config: cfg,
+      roles: STAFF_ROLES.map((r) => ({ id: r, label: STAFF_ROLE_LABEL[r] })),
+      preview: Object.fromEntries(roles.map((r) => [r, preview(r)])),
+    };
   }
 
   @Get('navigation')
@@ -138,6 +160,50 @@ export class SettingsController {
       data: { name: dto.name.trim(), address: dto.address?.trim() || null, phone: dto.phone?.trim() || null, taxRate: dto.taxRate },
       select: { id: true, code: true, name: true, address: true, phone: true, taxRate: true },
     });
+  }
+
+  // ===== Pajak, service charge, pembulatan, metode bayar =====
+  private async billing(u: AuthUser) {
+    const o = await this.prisma.outlet.findUniqueOrThrow({ where: { id: u.oid! }, select: { taxRate: true, serviceRate: true, roundTo: true, roundMode: true, requireShift: true } });
+    return { ...o, ...(await this.settings.getPayments(u.tid!)) };
+  }
+
+  @Get('billing')
+  @Menu('billing')
+  getBilling(@CurrentUser() u: AuthUser) {
+    return this.billing(u);
+  }
+
+  @Put('billing')
+  @Menu('billing')
+  async putBilling(@CurrentUser() u: AuthUser, @Body() dto: BillingDto) {
+    for (const k of Object.keys(dto.methods)) if (!(PAY_METHODS as readonly string[]).includes(k)) throw new BadRequestException(`Metode ${k} tidak dikenal`);
+    await this.prisma.outlet.update({
+      where: { id: u.oid! },
+      data: { taxRate: dto.taxRate, serviceRate: dto.serviceRate, roundTo: dto.roundTo, roundMode: dto.roundMode, requireShift: dto.requireShift },
+    });
+    const cur = await this.settings.getPayments(u.tid!);
+    await this.settings.set(u.tid!, 'payments', normalizePayments({ ...cur, methods: { ...cur.methods, ...dto.methods }, transferInfo: dto.transferInfo ?? cur.transferInfo, requireRef: dto.requireRef ?? cur.requireRef }));
+    this.rt.emit(u.oid, 'catalog');
+    return this.billing(u);
+  }
+
+  @Post('billing/qris')
+  @Menu('billing')
+  @UseInterceptors(FileInterceptor('file', imageUpload))
+  async uploadQris(@CurrentUser() u: AuthUser, @UploadedFile() file?: Express.Multer.File) {
+    if (!file) throw new BadRequestException('Pilih gambar QRIS dulu (maks. 2 MB)');
+    const cur = await this.settings.getPayments(u.tid!);
+    await this.settings.set(u.tid!, 'payments', normalizePayments({ ...cur, qrisImage: `/uploads/${file.filename}`, methods: { ...cur.methods, QRIS: true } }));
+    return this.billing(u);
+  }
+
+  @Delete('billing/qris')
+  @Menu('billing')
+  async removeQris(@CurrentUser() u: AuthUser) {
+    const cur = await this.settings.getPayments(u.tid!);
+    await this.settings.set(u.tid!, 'payments', normalizePayments({ ...cur, qrisImage: null }));
+    return this.billing(u);
   }
 
   // ===== Desain struk =====
@@ -196,7 +262,7 @@ export class SettingsController {
     const [security, users] = await Promise.all([
       this.settings.getSecurity(u.tid!),
       this.prisma.user.findMany({
-        where: { tenantId: u.tid!, active: true, role: { in: ['OWNER', 'CASHIER', 'KITCHEN'] } },
+        where: { tenantId: u.tid!, active: true, role: { in: ['OWNER', ...STAFF_DB_ROLES] } },
         orderBy: [{ role: 'asc' }, { name: 'asc' }],
         select: { id: true, name: true, role: true, idleMinutes: true },
       }),

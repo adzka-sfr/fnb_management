@@ -35,3 +35,8 @@ export function addDays(date: string, n: number) {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d + n)).toISOString().slice(0, 10);
 }
+
+/** Jam lokal (0-23) di zona outlet. */
+export function localHour(d: Date, tz = APP_TZ) {
+  return +parts(d, tz).hour;
+}

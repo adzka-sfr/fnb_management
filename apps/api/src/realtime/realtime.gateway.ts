@@ -10,7 +10,7 @@ import type { AuthUser } from '../common/auth-user';
  * Server hanya mengirim "ada yang berubah" (orders, tables, notif, stock); tiap layar lalu memuat ulang datanya.
  * Kalau koneksi putus, layar tetap memuat ulang berkala (polling) sebagai cadangan.
  */
-export type RtTopic = 'orders' | 'tables' | 'notif' | 'stock' | 'catalog' | 'ingredients' | 'kitchen-settings';
+export type RtTopic = 'orders' | 'tables' | 'notif' | 'stock' | 'catalog' | 'ingredients' | 'kitchen-settings' | 'shift';
 
 @Injectable()
 @WebSocketGateway({ path: '/api/socket.io', cors: { origin: process.env.CORS_ORIGIN?.split(',') ?? false } })

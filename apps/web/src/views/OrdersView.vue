@@ -7,7 +7,10 @@ import ReceiptDialog from '../components/ReceiptDialog.vue';
 import Icon from '../components/Icon.vue';
 import { api } from '../lib/api';
 import { clock, rp, todayISO } from '../lib/format';
-import type { Order } from '../lib/types';
+import type { Order, PayInput } from '../lib/types';
+import { useApproval } from '../stores/approval';
+import { useCart } from '../stores/cart';
+import { useRouter } from 'vue-router';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
 import { useNotif } from '../stores/notif';
@@ -17,6 +20,10 @@ const s = useSession();
 const toast = useToast();
 const notif = useNotif();
 const catalog = useCatalog();
+const approval = useApproval();
+const cart = useCart();
+const router = useRouter();
+const isBoss = computed(() => s.me?.user.role === 'OWNER' || s.me?.user.role === 'MANAGER');
 const date = ref(todayISO());
 const status = ref<'' | 'OPEN' | 'PAID' | 'CANCELLED'>('');
 const data = ref<{ counts: Record<string, number>; orders: Order[] } | null>(null);
@@ -53,14 +60,19 @@ const tabs = computed(() => [
   { id: 'CANCELLED' as const, label: 'Dibatalkan', n: data.value?.counts.CANCELLED ?? 0 },
 ]);
 const openOrders = computed(() => (data.value?.orders ?? []).filter((o) => o.status === 'OPEN'));
-const canCancel = (o: Order) => o.status === 'OPEN' || (o.status === 'PAID' && s.isOwner);
+const canCancel = (o: Order) => o.status !== 'CANCELLED';
+function continueAtPos(o: Order) {
+  cart.continueOrder(o);
+  detail.value = null;
+  router.push({ name: 'pos' });
+}
 const place = (o: Order) => (o.type === 'DINE_IN' ? 'Meja ' + o.tableNo : 'Take away');
 
-async function pay(received: number) {
+async function pay(payments: PayInput[]) {
   if (!paying.value) return;
   payBusy.value = true;
   try {
-    const o = await api<Order>(`/orders/${paying.value.id}/pay`, { body: { received } });
+    const o = await api<Order>(`/orders/${paying.value.id}/pay`, { body: { payments } });
     paying.value = null;
     detail.value = null;
     paidReceipt.value = o;
@@ -74,8 +86,10 @@ async function pay(received: number) {
 }
 async function doCancel() {
   if (!cancelFor.value) return;
+  const target = cancelFor.value;
   try {
-    const o = await api<Order>(`/orders/${cancelFor.value.id}/cancel`, { body: { reason: cancelReason.value } });
+    const o = await approval.run(`Batalkan ${target.no} (${rp(target.total)})`, (a) => api<Order>(`/orders/${target.id}/cancel`, { body: { reason: cancelReason.value, approval: a } }));
+    if (!o) return;
     toast.ok(`Pesanan ${o.no} dibatalkan`);
     cancelFor.value = null;
     cancelReason.value = '';
@@ -97,7 +111,7 @@ const print = () => window.print();
         <h1 class="page-title">Pesanan</h1>
         <p class="page-sub">Pesanan yang masih dibuka dan yang sudah selesai.</p>
       </div>
-      <label v-if="s.isOwner" class="field" style="flex-direction: row; align-items: center; gap: 8px">Tanggal <input v-model="date" type="date" class="input" style="width: auto" :max="todayISO()" /></label>
+      <label v-if="isBoss" class="field" style="flex-direction: row; align-items: center; gap: 8px">Tanggal <input v-model="date" type="date" class="input" style="width: auto" :max="todayISO()" /></label>
     </div>
 
     <template v-if="openOrders.length && !status">
@@ -154,6 +168,7 @@ const print = () => window.print();
         <button v-if="canCancel(detail)" class="btn btn-danger" @click="cancelFor = detail"><Icon name="trash" :size="18" />Batalkan</button>
         <div style="flex: 1" />
         <button class="btn" @click="print"><Icon name="printer" :size="18" />Cetak</button>
+        <button v-if="detail.status === 'OPEN' && s.canOpen('pos')" class="btn" @click="continueAtPos(detail)"><Icon name="plus" :size="18" />Tambah / ubah</button>
         <button v-if="detail.status === 'OPEN' && s.canOpen('pos')" class="btn btn-primary" @click="paying = detail">Bayar {{ rp(detail.total) }}</button>
       </div>
     </template>
@@ -164,7 +179,7 @@ const print = () => window.print();
 
   <Sheet v-if="cancelFor" :title="'Batalkan ' + cancelFor.no + '?'" :width="420" :z="65" @close="cancelFor = null">
     <form id="cancel-form" style="display: flex; flex-direction: column; gap: 12px" @submit.prevent="doCancel">
-      <p style="margin: 0; font-size: 14px; color: var(--muted)">{{ cancelFor.status === 'PAID' ? 'Pesanan ini sudah lunas. Pembatalan tercatat dan tidak dihitung di penjualan.' : 'Pesanan yang belum dibayar akan ditutup.' }}</p>
+      <p style="margin: 0; font-size: 14px; color: var(--muted)">{{ cancelFor.status === 'PAID' ? 'Pesanan ini sudah lunas. Pembatalan tercatat dan tidak dihitung di penjualan; kembalikan uang pelanggan dari laci.' : 'Pesanan yang belum dibayar akan ditutup.' }} {{ isBoss ? '' : 'Perlu PIN manajer.' }}</p>
       <label class="field">Alasan<input v-model="cancelReason" class="input" required minlength="3" maxlength="255" placeholder="Contoh: pelanggan batal pesan" /></label>
     </form>
     <template #footer>

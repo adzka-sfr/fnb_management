@@ -1,3 +1,4 @@
+import { STAFF_DB_ROLES } from '../common/auth-user';
 import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { IsArray, IsOptional, IsString, Length } from 'class-validator';
 import { randomBytes } from 'node:crypto';
@@ -79,7 +80,7 @@ export class DevicesController {
     await this.one(u, id);
     let ids: string[] | null = null;
     if (dto.staffIds) {
-      const valid = await this.prisma.user.findMany({ where: { tenantId: u.tid!, id: { in: dto.staffIds }, role: { in: ['CASHIER', 'KITCHEN'] } }, select: { id: true } });
+      const valid = await this.prisma.user.findMany({ where: { tenantId: u.tid!, id: { in: dto.staffIds }, role: { in: [...STAFF_DB_ROLES] } }, select: { id: true } });
       ids = valid.map((v) => v.id);
     }
     await this.prisma.device.update({ where: { id }, data: { staffIds: ids ?? Prisma.DbNull } });

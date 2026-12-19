@@ -28,6 +28,16 @@ Saat produksi, backend juga menyajikan hasil build frontend, jadi cukup **satu a
 - Pengaturan khusus pemilik: tampilan (warna, font, terang/gelap), menu navigasi (tampil, urutan, 4 menu bar bawah HP, akses kasir), info outlet dan pajak
 - Tampilan responsif: menu samping di laptop/tablet, bar bawah di HP, header tetap saat scroll
 
+## Tahap 2: kasir operasional
+
+- Peran baru: **Manajer**, **Pelayan**, **Gudang** (selain Kasir dan Dapur); hak akses menu diatur per peran di Pengaturan › Menu & hak akses
+- Pajak (PBJT/PB1), service charge, dan pembulatan total per outlet; tampil di keranjang dan struk
+- Bayar tunai, QRIS statis (gambar QRIS outlet, konfirmasi manual), kartu debit/kredit, transfer, lainnya, atau campuran
+- Open bill: simpan tagihan, tambah item belakangan (dapur melihat item tambahan), lanjutkan dari meja atau daftar tagihan
+- Diskon manual (persen/nominal), void item, dan batal pesanan dengan **PIN manajer**; tercatat di **Jejak aktivitas**
+- **Kas & shift**: buka kas dengan modal, kas masuk/keluar, laporan X, tutup kas dengan hitung per pecahan, laporan Z dan selisih
+- **Laporan penjualan**: per hari, per jam, per metode bayar, menu terlaris, per kasir, unduh CSV
+
 ### Multi-outlet dan paket fitur
 
 Data dirancang untuk dijual ke banyak usaha sejak awal:
@@ -75,6 +85,9 @@ Buka **http://localhost:5173**. Untuk mencoba dari HP/tablet di Wi-Fi yang sama,
 | Kasir (Rina Putri) | PIN `1234` |
 | Kasir (Dimas Arya) | PIN `5678` |
 | Dapur (Bayu Dapur) | PIN `2468` |
+| Manajer (Sari Manajer) | PIN `9999` (juga untuk menyetujui void/diskon/kas keluar) |
+| Pelayan (Joko Pelayan) | PIN `1111` |
+| Gudang (Wawan Gudang) | PIN `3333` |
 | Super Admin platform | Email `admin@platform.test`, sandi `admin12345` |
 
 Perangkat baru didaftarkan dengan dua cara: pemilik masuk dengan email di perangkat itu, atau pemilik membuat **link aktivasi** di **Pengaturan › Perangkat** lalu link/QR-nya dibuka di perangkat tujuan. Setelah terdaftar, layar masuk menampilkan pilihan kasir/dapur + PIN.

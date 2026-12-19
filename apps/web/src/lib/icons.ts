@@ -81,6 +81,13 @@ export const ICONS: Record<string, string> = {
   wifi: 'M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01',
   cash: 'M3 7h18v10H3ZM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 10v4M18 10v4',
   backspace: 'M9 5h11v14H9l-6-7 6-7ZM12 9l5 6M17 9l-5 6',
+  qr: 'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM14 14h2v2h-2ZM18 14h2M14 18h2M18 18h2v2M16 16h2v2',
+  card: 'M3 6h18v12H3ZM3 10h18M7 15h4',
+  bank: 'M3 9l9-5 9 5M5 9v9M9.5 9v9M14.5 9v9M19 9v9M3 20h18',
+  percent: 'M19 5 5 19M7 5a2 2 0 1 0 0 4a2 2 0 1 0 0-4M17 15a2 2 0 1 0 0 4a2 2 0 1 0 0-4',
+  undo: 'M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-3',
+  clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7v5l3 2',
+  download: 'M12 4v11M7 10l5 5 5-5M4 20h16',
 };
 
 export const CATEGORY_ICONS = ['cup', 'glass', 'leaf', 'juice', 'bowl', 'noodle', 'fries', 'bread', 'cake', 'gift', 'plus', 'bottle', 'star'];

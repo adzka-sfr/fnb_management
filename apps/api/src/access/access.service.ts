@@ -1,9 +1,9 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
-import { NAV, NAV_INDEX, NavConfig, NavNode, normalizeNavConfig, FEATURES, DAPUR_MENUS } from '../common/nav';
+import { NAV, NAV_INDEX, NavConfig, NavNode, normalizeNavConfig, FEATURES, StaffRole } from '../common/nav';
 import type { AuthUser } from '../common/auth-user';
 
-export type NavRole = 'owner' | 'kasir' | 'dapur';
+export type NavRole = 'owner' | StaffRole;
 
 export interface NavItem {
   id: string;
@@ -41,6 +41,9 @@ export class AccessService {
     if (user.role === 'OWNER') return 'owner';
     if (user.role === 'CASHIER') return 'kasir';
     if (user.role === 'KITCHEN') return 'dapur';
+    if (user.role === 'MANAGER') return 'manajer';
+    if (user.role === 'WAITER') return 'pelayan';
+    if (user.role === 'WAREHOUSE') return 'gudang';
     return null;
   }
 
@@ -54,9 +57,9 @@ export class AccessService {
     if (parent && cfg.hidden[parent.id] && !parent.lock) return false;
     if (n.ownerOnly || parent?.ownerOnly) return role === 'owner';
     if (role === 'owner') return true;
-    if (role === 'dapur') return DAPUR_MENUS.includes(id);
-    if (parent && !cfg.kasirAllow[parent.id]) return false;
-    return !!cfg.kasirAllow[id];
+    const allow = cfg.roleAllow[role];
+    if (parent && !allow[parent.id]) return false;
+    return !!allow[id];
   }
 
   /** Pohon menu yang tampil untuk peran ini, sesuai urutan pemilik. */

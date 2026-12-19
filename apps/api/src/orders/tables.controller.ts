@@ -122,7 +122,7 @@ export class TablesController {
   }
 
   /** Simpan denah satu area: posisi meja + semua benda di area itu (diganti seluruhnya). */
-  @Put('layout') @Roles('OWNER') @Menu('tables')
+  @Put('layout') @Roles('OWNER', 'MANAGER') @Menu('tables')
   async layout(@CurrentUser() u: AuthUser, @Body() dto: LayoutDto) {
     const area = dto.area.trim();
     const owned = new Set((await this.prisma.diningTable.findMany({ where: { outletId: u.oid!, deletedAt: null, id: { in: dto.tables.map((t) => t.id) } }, select: { id: true } })).map((t) => t.id));
@@ -154,7 +154,7 @@ export class TablesController {
     return (max._max.sortOrder ?? 0) + 1;
   }
 
-  @Post() @Roles('OWNER') @Menu('tables')
+  @Post() @Roles('OWNER', 'MANAGER') @Menu('tables')
   async create(@CurrentUser() u: AuthUser, @Body() dto: TableDto) {
     const name = dto.name.trim();
     await this.clash(u.oid!, name);
@@ -166,7 +166,7 @@ export class TablesController {
   }
 
   /** Buat banyak meja sekaligus, mis. 1 sampai 10. Nomor yang sudah ada dilewati. */
-  @Post('range') @Roles('OWNER') @Menu('tables')
+  @Post('range') @Roles('OWNER', 'MANAGER') @Menu('tables')
   async range(@CurrentUser() u: AuthUser, @Body() dto: TableRangeDto) {
     if (dto.to < dto.from) throw new BadRequestException('Nomor akhir harus lebih besar dari nomor awal');
     if (dto.to - dto.from > 199) throw new BadRequestException('Maksimal 200 meja sekali buat');
@@ -181,7 +181,7 @@ export class TablesController {
     return { created: fresh.length, skipped: names.length - fresh.length };
   }
 
-  @Put('order') @Roles('OWNER') @Menu('tables')
+  @Put('order') @Roles('OWNER', 'MANAGER') @Menu('tables')
   async reorder(@CurrentUser() u: AuthUser, @Body() dto: OrderIdsDto) {
     const owned = new Set((await this.prisma.diningTable.findMany({ where: { outletId: u.oid!, id: { in: dto.ids } }, select: { id: true } })).map((t) => t.id));
     await this.prisma.$transaction(dto.ids.filter((id) => owned.has(id)).map((id, i) => this.prisma.diningTable.update({ where: { id }, data: { sortOrder: i + 1 } })));
@@ -194,7 +194,7 @@ export class TablesController {
     return t;
   }
 
-  @Patch(':id') @Roles('OWNER') @Menu('tables')
+  @Patch(':id') @Roles('OWNER', 'MANAGER') @Menu('tables')
   async update(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: TablePatchDto) {
     await this.one(u, id);
     const name = dto.name?.trim();
@@ -207,7 +207,7 @@ export class TablesController {
     return t;
   }
 
-  @Delete(':id') @Roles('OWNER') @Menu('tables')
+  @Delete(':id') @Roles('OWNER', 'MANAGER') @Menu('tables')
   async remove(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     await this.one(u, id);
     // riwayat pesanan tetap menyimpan nomor meja sebagai teks

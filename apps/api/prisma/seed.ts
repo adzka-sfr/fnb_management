@@ -87,7 +87,8 @@ async function main() {
       update: { name: f.name, stage: f.stage, core: !!f.core, description: f.description },
     });
   }
-  const stage1 = FEATURES.filter((f) => f.stage === 1).map((f) => f.code);
+  // paket contoh berisi fitur Tahap 1 dan Tahap 2 yang sudah dibangun
+  const stage1 = FEATURES.filter((f) => f.stage <= 2).map((f) => f.code);
   const plan = await prisma.plan.upsert({ where: { code: 'starter' }, create: { code: 'starter', name: 'Starter', priceMonth: 0 }, update: {} });
   for (const code of stage1) {
     await prisma.planFeature.upsert({ where: { planId_featureCode: { planId: plan.id, featureCode: code } }, create: { planId: plan.id, featureCode: code }, update: {} });
@@ -103,7 +104,7 @@ async function main() {
   const existing = await prisma.tenant.findUnique({ where: { slug: 'kopi-senja' } });
   if (existing) {
     await upgradeExisting(existing.id);
-    console.log('Data contoh Kopi Senja sudah ada, hanya dilengkapi (akun dapur, stok, meja, bahan baku contoh).');
+    console.log('Data contoh Kopi Senja sudah ada, hanya dilengkapi (akun dapur/manajer/pelayan/gudang, stok, meja, bahan baku contoh).');
     return;
   }
   const tenant = await prisma.tenant.create({ data: { name: 'Kopi Senja', slug: 'kopi-senja', planId: plan.id } });
@@ -119,6 +120,7 @@ async function main() {
   const rina = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Rina Putri', pinHash: await pin('1234'), role: 'CASHIER' } });
   const dimas = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Dimas Arya', pinHash: await pin('5678'), role: 'CASHIER' } });
   await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Bayu Dapur', pinHash: await pin('2468'), role: 'KITCHEN' } });
+  await seedStage2Staff(tenant.id, outlet.id);
   await seedIngredients(outlet.id, tenant.id);
 
   const catId: Record<string, string> = {};
@@ -167,7 +169,10 @@ async function main() {
         cancelledAt: status === 'CANCELLED' ? new Date(at.getTime() + 3 * 60000) : null,
         cancelReason: status === 'CANCELLED' ? 'Pelanggan batal pesan' : null,
         items: { create: lines },
-        payments: status === 'PAID' ? { create: { method: 'CASH', amount: t.total, received, change: received - t.total, createdAt: at } } : undefined,
+        payments:
+          status === 'PAID'
+            ? { create: counter[date] % 3 === 0 ? { method: counter[date] % 2 ? 'QRIS' : 'DEBIT', amount: t.total, received: t.total, change: 0, createdAt: at } : { method: 'CASH', amount: t.total, received, change: received - t.total, createdAt: at } }
+            : undefined,
       },
     });
   };
@@ -241,6 +246,19 @@ async function seedIngredients(outletId: string, tenantId: string) {
   }
 }
 
+/** Akun contoh Tahap 2: manajer (menyetujui void/diskon), pelayan, gudang. */
+async function seedStage2Staff(tenantId: string, outletId: string) {
+  const people: [string, string, 'MANAGER' | 'WAITER' | 'WAREHOUSE'][] = [
+    ['Sari Manajer', '9999', 'MANAGER'],
+    ['Joko Pelayan', '1111', 'WAITER'],
+    ['Wawan Gudang', '3333', 'WAREHOUSE'],
+  ];
+  for (const [name, p, role] of people) {
+    if (await prisma.user.findFirst({ where: { tenantId, role } })) continue;
+    await prisma.user.create({ data: { tenantId, outletId, name, pinHash: await bcrypt.hash(p, 10), role } });
+  }
+}
+
 async function upgradeExisting(tenantId: string) {
   const outlet = await prisma.outlet.findFirst({ where: { tenantId }, orderBy: { createdAt: 'asc' } });
   if (outlet) await seedTables(outlet.id);
@@ -249,6 +267,7 @@ async function upgradeExisting(tenantId: string) {
     await prisma.user.create({ data: { tenantId, outletId: outlet?.id, name: 'Bayu Dapur', pinHash: await bcrypt.hash('2468', 10), role: 'KITCHEN' } });
   }
   await prisma.user.updateMany({ where: { tenantId, role: 'OWNER' }, data: { pinHash: null } });
+  if (outlet) await seedStage2Staff(tenantId, outlet.id);
   if (!(await prisma.product.count({ where: { tenantId, stock: { not: null } } }))) {
     for (const m of MENU.filter((x) => x.stock !== undefined)) {
       await prisma.product.updateMany({ where: { tenantId, name: m.name, deletedAt: null }, data: { stock: m.stock } });

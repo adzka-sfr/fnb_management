@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ROLE_LABEL } from '../lib/types';
 import { computed, onMounted, ref } from 'vue';
 import QRCode from 'qrcode';
 import Icon from '../components/Icon.vue';
@@ -31,7 +32,7 @@ const linkFor = (code: string) => `${location.protocol}//${host.value || locatio
 // Karyawan yang tampil di layar PIN tiap perangkat
 const staff = ref<Staff[]>([]);
 const picking = ref<{ device: Device; all: boolean; ids: Set<string> } | null>(null);
-const pinStaff = computed(() => staff.value.filter((x) => x.active && (x.role === 'CASHIER' || x.role === 'KITCHEN')));
+const pinStaff = computed(() => staff.value.filter((x) => x.active && x.role !== 'OWNER'));
 const staffName = (id: string) => staff.value.find((x) => x.id === id)?.name.split(' ')[0];
 function staffSummary(d: Device) {
   if (!d.staffIds) return 'Semua karyawan';
@@ -56,7 +57,7 @@ async function saveStaff() {
     toast.err((e as Error).message);
   }
 }
-const roleLabel = (r: string) => (r === 'KITCHEN' ? 'Dapur' : 'Kasir');
+const roleLabel = (r: string) => ROLE_LABEL[r] ?? r;
 
 async function load() {
   try {
