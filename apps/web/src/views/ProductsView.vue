@@ -19,10 +19,12 @@ onMounted(() => catalog.load());
 
 const selCat = ref<string>('all');
 const q = ref('');
+const noPhoto = ref(false);
+const noPhotoCount = computed(() => catalog.data.products.filter((p) => !p.imageUrl).length);
 const cats = computed(() => catalog.data.categories);
 const list = computed(() => {
   const query = q.value.trim().toLowerCase();
-  return catalog.data.products.filter((p) => (query ? p.name.toLowerCase().includes(query) : selCat.value === 'all' || p.categoryId === selCat.value));
+  return catalog.data.products.filter((p) => (query ? p.name.toLowerCase().includes(query) : selCat.value === 'all' || p.categoryId === selCat.value) && (!noPhoto.value || !p.imageUrl));
 });
 const catName = (id: string) => cats.value.find((c) => c.id === id)?.name ?? '';
 
@@ -86,6 +88,13 @@ function editProduct(p: Product) {
 }
 // Foto dipilih lalu dipotong persegi dulu supaya semua foto di kasir seragam.
 const cropFile = ref<File | null>(null);
+// Unggah cepat: klik foto/kotak foto di daftar, pilih foto, potong, langsung tersimpan tanpa membuka formulir.
+const quickPhoto = ref<Product | null>(null);
+const quickInput = ref<HTMLInputElement | null>(null);
+function pickPhoto(p: Product) {
+  quickPhoto.value = p;
+  quickInput.value?.click();
+}
 function onFile(e: Event) {
   const input = e.target as HTMLInputElement;
   const f = input.files?.[0];
@@ -95,10 +104,22 @@ function onFile(e: Event) {
   if (f.size > 10 * 1024 * 1024) return toast.err('Ukuran foto maksimal 10 MB');
   cropFile.value = f;
 }
-function onCropped(f: File, url: string) {
+async function onCropped(f: File, url: string) {
+  cropFile.value = null;
+  const p = quickPhoto.value;
+  if (p) {
+    quickPhoto.value = null;
+    const form = new FormData();
+    form.append('file', f);
+    await run(() => api(`/catalog/products/${p.id}/image`, { form }), `Foto ${p.name} disimpan`);
+    return;
+  }
   file.value = f;
   preview.value = url;
+}
+function closeCrop() {
   cropFile.value = null;
+  quickPhoto.value = null;
 }
 function onPrice(e: Event) {
   const v = (e.target as HTMLInputElement).value.replace(/\D/g, '').slice(0, 9);
@@ -238,6 +259,13 @@ async function quick(p: Product, patch: Partial<Product>) {
           <span class="sr-only">Cari menu</span>
           <input v-model="q" placeholder="Cari menu…" style="flex: 1; border: 0; outline: 0; background: transparent; font-size: 15px; min-width: 0" />
         </label>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted)">
+          <button class="btn" :aria-pressed="noPhoto" :style="noPhoto ? { background: 'var(--accent-soft)', color: 'var(--accent-text)', borderColor: 'var(--accent)' } : {}" @click="noPhoto = !noPhoto">
+            <Icon name="image" :size="16" />Tanpa foto <span class="num">{{ noPhotoCount }}</span>
+          </button>
+          <span>Klik foto menu untuk mengganti fotonya langsung.</span>
+        </div>
+        <input ref="quickInput" type="file" accept="image/jpeg,image/png,image/webp" class="sr-only" tabindex="-1" aria-hidden="true" @change="onFile" />
         <div class="card" style="overflow: hidden">
           <label v-if="list.length" style="display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--surface-2); font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer">
             <input type="checkbox" :checked="allSel" style="width: 20px; height: 20px; accent-color: var(--accent)" @change="toggleAll" />
@@ -254,8 +282,11 @@ async function quick(p: Product, patch: Partial<Product>) {
           >
             <span class="hide-mobile" title="Seret ke kategori" style="color: var(--muted); cursor: grab; display: inline-flex"><Icon name="grip" :size="18" :stroke="3" /></span>
             <input type="checkbox" :checked="sel.has(p.id)" :aria-label="'Pilih ' + p.name" style="width: 20px; height: 20px; accent-color: var(--accent); flex: none" @change="toggleSel(p.id)" />
-            <img v-if="p.imageUrl" :src="p.imageUrl" alt="" style="width: 52px; height: 52px; border-radius: 10px; object-fit: cover; flex: none" />
-            <span v-else style="width: 52px; height: 52px; border-radius: 10px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-weight: 800; flex: none">{{ initials(p.name) }}</span>
+            <button class="pm-photo" :aria-label="(p.imageUrl ? 'Ganti foto ' : 'Unggah foto ') + p.name" :title="p.imageUrl ? 'Ganti foto' : 'Unggah foto'" @click="pickPhoto(p)">
+              <img v-if="p.imageUrl" :src="p.imageUrl" alt="" />
+              <span v-else class="pm-photo-empty"><Icon name="camera" :size="18" />{{ initials(p.name) }}</span>
+              <span class="pm-photo-hover"><Icon name="camera" :size="18" /></span>
+            </button>
             <button style="flex: 1; min-width: 0; text-align: left; border: 0; background: transparent; padding: 0" @click="editProduct(p)">
               <div style="font-weight: 600">{{ p.name }} <span v-if="p.isSignature" class="chip" style="background: var(--accent-soft); color: var(--accent-text); margin-left: 4px">★ Signature</span></div>
               <div class="num" style="font-size: 13px; color: var(--muted)">{{ rp(p.price) }} · {{ catName(p.categoryId) }}{{ p.groupIds.length ? ' · ' + p.groupIds.length + ' grup opsi' : '' }}<span v-if="p.stock !== null" :style="{ color: stockColor[stockState(p)], fontWeight: 600 }"> · {{ stockText(p) }}</span></div>
@@ -265,7 +296,7 @@ async function quick(p: Product, patch: Partial<Product>) {
             </span>
             <button class="icon-btn" :aria-label="'Ubah ' + p.name" @click="editProduct(p)"><Icon name="edit" :size="18" /></button>
           </div>
-          <p v-if="!list.length" style="margin: 0; padding: 32px 16px; text-align: center; color: var(--muted)">{{ catalog.loading ? 'Memuat…' : 'Belum ada menu di sini.' }}</p>
+          <p v-if="!list.length" style="margin: 0; padding: 32px 16px; text-align: center; color: var(--muted)">{{ catalog.loading ? 'Memuat…' : noPhoto ? 'Semua menu di sini sudah punya foto.' : 'Belum ada menu di sini.' }}</p>
         </div>
       </section>
     </div>
@@ -285,7 +316,7 @@ async function quick(p: Product, patch: Partial<Product>) {
   </div>
 
   <ProductPicker v-if="showSig" title="Atur menu Signature" subtitle="Centang menu yang tampil di pintasan Signature kasir" :selected="catalog.data.products.filter((p) => p.isSignature).map((p) => p.id)" save-label="Simpan Signature" :busy="sigBusy" @close="showSig = false" @save="saveSignature" />
-  <ImageCropper v-if="cropFile" :file="cropFile" @close="cropFile = null" @done="onCropped" />
+  <ImageCropper v-if="cropFile" :file="cropFile" @close="closeCrop" @done="onCropped" />
 
   <Sheet v-if="catForm" :title="catForm.id ? 'Ubah kategori' : 'Kategori baru'" :width="440" @close="catForm = null">
     <form id="cat-form" style="display: flex; flex-direction: column; gap: 14px" @submit.prevent="saveCat">
@@ -359,6 +390,11 @@ async function quick(p: Product, patch: Partial<Product>) {
 .pm-cols { display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 16px; align-items: start; }
 .pm-cat { min-height: 44px; border: 0; border-radius: 10px; display: flex; align-items: center; gap: 10px; padding: 0 10px; text-align: left; font-weight: 600; font-size: 14px; min-width: 0; }
 .pm-cat:hover { background: var(--surface-2) !important; }
+.pm-photo { position: relative; width: 52px; height: 52px; flex: none; padding: 0; border: 0; border-radius: 10px; overflow: hidden; background: var(--accent-soft); cursor: pointer; }
+.pm-photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pm-photo-empty { width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; color: var(--accent-text); font-weight: 800; font-size: 11px; border: 1.5px dashed var(--accent); border-radius: 10px; }
+.pm-photo-hover { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.45); color: #fff; opacity: 0; transition: opacity 0.15s; }
+.pm-photo:hover .pm-photo-hover, .pm-photo:focus-visible .pm-photo-hover { opacity: 1; }
 .pm-mini { width: 32px; height: 36px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); display: grid; place-items: center; flex: none; }
 .pm-mini:hover:not(:disabled) { background: var(--surface-2); }
 .pm-mini:disabled { opacity: 0.3; }

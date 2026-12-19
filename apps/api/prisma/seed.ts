@@ -58,6 +58,9 @@ const MENU: { k: string; cat: string; name: string; price: number; fav?: boolean
   { k: 'b1', cat: 'botol', name: 'Kopi Susu 1 Liter', price: 85000, stock: 4 },
   { k: 'b2', cat: 'botol', name: 'Cold Brew Botol', price: 35000, stock: 15 },
 ];
+/** Foto bawaan menu contoh: ilustrasi di apps/web/public/menu (dibuat oleh scripts/gen-menu-art.mjs). */
+const menuImage = (name: string) => `/menu/${name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}.svg`;
+
 const GROUPS: { k: string; name: string; multi: boolean; opts: [string, number][] }[] = [
   { k: 'size', name: 'Ukuran', multi: false, opts: [['Regular', 0], ['Large', 6000]] },
   { k: 'sugar', name: 'Gula', multi: false, opts: [['Normal', 0], ['Less sugar', 0], ['No sugar', 0]] },
@@ -130,7 +133,7 @@ async function main() {
   const prod: Record<string, { id: string; name: string; price: number }> = {};
   for (const [i, m] of MENU.entries()) {
     const p = await prisma.product.create({
-      data: { tenantId: tenant.id, categoryId: catId[m.cat], name: m.name, price: m.price, isSignature: !!m.fav, soldOut: !!m.soldOut, stock: m.stock ?? null, sortOrder: i + 1 },
+      data: { tenantId: tenant.id, categoryId: catId[m.cat], name: m.name, price: m.price, imageUrl: menuImage(m.name), isSignature: !!m.fav, soldOut: !!m.soldOut, stock: m.stock ?? null, sortOrder: i + 1 },
     });
     prod[m.k] = p;
   }
@@ -268,6 +271,12 @@ async function upgradeExisting(tenantId: string) {
   }
   await prisma.user.updateMany({ where: { tenantId, role: 'OWNER' }, data: { pinHash: null } });
   if (outlet) await seedStage2Staff(tenantId, outlet.id);
+  // Lengkapi foto menu contoh yang masih kosong (foto yang sudah diunggah pemilik tidak disentuh).
+  let filled = 0;
+  for (const m of MENU) {
+    filled += (await prisma.product.updateMany({ where: { tenantId, name: m.name, imageUrl: null, deletedAt: null }, data: { imageUrl: menuImage(m.name) } })).count;
+  }
+  if (filled) console.log(`Foto contoh dipasang untuk ${filled} menu yang belum punya foto.`);
   if (!(await prisma.product.count({ where: { tenantId, stock: { not: null } } }))) {
     for (const m of MENU.filter((x) => x.stock !== undefined)) {
       await prisma.product.updateMany({ where: { tenantId, name: m.name, deletedAt: null }, data: { stock: m.stock } });

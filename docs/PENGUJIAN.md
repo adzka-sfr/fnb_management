@@ -212,6 +212,13 @@ Persiapan: `git fetch && git checkout claude/tahap2-kasir-operasional && git pul
 - [ ] Masuk sebagai Wawan (gudang): hanya Inventori (Stok menu, Bahan baku)
 - [ ] Keamanan: menit keluar otomatis untuk Manajer, Pelayan, Gudang
 
+*Foto menu (baru)* (pemilik, Menu & harga)
+- [ ] Setelah `npm run db:setup`, semua menu contoh yang belum punya foto mendapat foto ilustrasi (persegi); foto yang sudah kamu unggah sendiri (mis. Pecel, Tacos) tidak berubah
+- [ ] Kasir: setiap kartu menu menampilkan fotonya, tidak ada kotak kosong
+- [ ] Menu & harga: tombol **Tanpa foto** menampilkan angka menu yang belum punya foto; ditekan, daftar hanya berisi menu tanpa foto
+- [ ] Klik foto/kotak kamera di daftar menu › pilih foto JPG/PNG/WEBP › atur posisi › **Pakai foto ini** › foto langsung tersimpan tanpa membuka formulir, dan langsung tampil di Kasir
+- [ ] Mengganti/menghapus foto lewat formulir Ubah menu tetap berjalan
+
 ## 5. Asumsi dari catatan uji
 
 - **Perangkat unik**: link aktivasi hanya bisa dipakai satu perangkat dan berlaku 24 jam. Perangkat yang sedang aktif tidak bisa "dipinjam" lewat link yang sama; untuk perangkat pengganti, buat link baru (yang lama otomatis dicabut). Pemilik yang masuk dengan email di perangkat baru juga mendaftarkan perangkat itu.
@@ -226,3 +233,4 @@ Persiapan: `git fetch && git checkout claude/tahap2-kasir-operasional && git pul
 - **Persetujuan manajer (Tahap 2)**: void, diskon, batal pesanan, dan kas keluar oleh kasir/pelayan perlu PIN manajer (atau kata sandi pemilik). Pemilik dan manajer menyetujui tindakannya sendiri. Semua tercatat di Jejak aktivitas.
 - **Printer thermal & laci kas (Tahap 2)**: struk dicetak lewat dialog cetak browser ke printer thermal yang terpasang di komputer/tablet (pilih ukuran kertas 58/80 mm). Laci kas terbuka otomatis bila diatur di driver printer ("open cash drawer" saat mencetak). Cetak langsung tanpa dialog (ESC/POS lewat USB/Bluetooth) belum dibuat karena perlu diuji dengan printer fisik.
 - **Favorit** diganti **Signature**; menu yang dulu favorit otomatis menjadi Signature.
+- **Foto menu contoh** adalah ilustrasi buatan sendiri (bebas lisensi) di `apps/web/public/menu`, dibuat ulang dengan `node scripts/gen-menu-art.mjs`. Foto hanya dipasang ke menu bernama sama dengan menu contoh dan yang fotonya masih kosong; menu baru buatanmu tetap perlu diunggah fotonya sendiri.

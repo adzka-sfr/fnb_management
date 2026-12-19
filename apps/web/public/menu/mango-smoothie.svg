@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400" width="400" height="400">
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fde3cf"/><stop offset="1" stop-color="#f6c7a4"/></linearGradient>
+<radialGradient id="glow" cx="0.5" cy="0.42" r="0.5"><stop offset="0" stop-color="#fff" stop-opacity="0.55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+
+</defs>
+<rect width="400" height="400" fill="url(#bg)"/>
+<circle cx="200" cy="175" r="190" fill="url(#glow)"/>
+<rect y="318" width="400" height="82" fill="#000" opacity="0.05"/>
+<g transform="translate(200 215) scale(1.14) translate(-200 -215)"><ellipse cx="200" cy="330" rx="95" ry="14" fill="#3b2a1a" opacity="0.18"/><path d="M222 40 L236 40 L222 300 L210 300 Z" fill="#e44b4b"/><path d="M222 40 L229 40 L216 300 L210 300Z" fill="#fff" opacity="0.25"/><clipPath id="gl"><path d="M128 96 L272 96 L256 318 Q255 326 247 326 L153 326 Q145 326 144 318 Z"/></clipPath><g clip-path="url(#gl)"><rect x="100" y="90" width="200" height="240" fill="#fff" opacity="0.18"/><rect x="100" y="213" width="200" height="113" fill="#f6a623"/><rect x="100" y="106" width="200" height="113" fill="#f8b84a"/><rect x="100" y="110" width="200" height="22" fill="#fbd27a"/><path d="M128 132 q12 8 24 0 q12 8 24 0 q12 8 24 0 q12 8 24 0 q12 8 24 0 q12 8 24 0" fill="#fbd27a"/><path d="M128 112 L272 112" stroke="#fff" stroke-opacity="0.35" stroke-width="2"/></g><path d="M128 96 L272 96 L256 318 Q255 326 247 326 L153 326 Q145 326 144 318 Z" fill="none" stroke="#fff" stroke-width="4" opacity="0.85"/><path d="M142 110 L156 300" stroke="#fff" stroke-width="7" stroke-linecap="round" opacity="0.45"/><ellipse cx="200" cy="96" rx="72" ry="6" fill="none" stroke="#fff" stroke-width="3" opacity="0.8"/><g transform="translate(262 106) rotate(20)"><rect x="-22" y="-16" width="44" height="32" rx="10" fill="#f8a21b"/><path d="M-22 -4 L22 -4 M-22 6 L22 6 M-8 -16 L-8 16 M6 -16 L6 16" stroke="#e08a0c" stroke-width="2"/></g><g transform="translate(140 98) rotate(-30) scale(1.1)"><path d="M0 0 C8 -10 22 -10 30 0 C22 10 8 10 0 0Z" fill="#5fa04e"/><path d="M2 0 L27 0" stroke="#3f7a33" stroke-width="1.2"/></g></g>
+</svg>

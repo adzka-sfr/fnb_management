@@ -38,6 +38,7 @@ export const ICONS: Record<string, string> = {
   expand: 'M13 17l5-5-5-5M6 17l5-5-5-5',
   collapse: 'M11 17l-5-5 5-5M18 17l-5-5 5-5',
   image: 'M4 5h16v14H4ZM4 16l5-5 4 4 3-3 4 4M15 9h.01',
+  camera: 'M4 8h3l2-3h6l2 3h3v11H4ZM9 13a3 3 0 1 0 6 0a3 3 0 1 0-6 0',
   printer: 'M6 9V3h12v6M6 18H4v-7h16v7h-2M7 14h10v7H7Z',
   star: 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9L12 3Z',
   flame: 'M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-8.5Z',
