@@ -80,6 +80,12 @@ export class OrdersController {
     return this.orders.config(u);
   }
 
+  /** Tagihan yang belum dibayar (open bill), semua tanggal, untuk dilanjutkan di kasir. */
+  @Get('open') @Menu('pos', 'orders')
+  open(@CurrentUser() u: AuthUser) {
+    return this.orders.openBills(u);
+  }
+
   @Get() @Menu('orders')
   list(@CurrentUser() u: AuthUser, @Query('date') date?: string, @Query('status') status?: string) {
     return this.orders.list(u, date, status);

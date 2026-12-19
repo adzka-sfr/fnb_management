@@ -7,7 +7,7 @@ import { tokens } from './api';
  * lalu layar yang peduli memuat ulang datanya. Kalau koneksi putus, layar tetap memuat ulang
  * berkala (polling) sebagai cadangan, jadi kasir tidak pernah tertinggal.
  */
-export type Topic = 'orders' | 'tables' | 'notif' | 'stock' | 'catalog' | 'ingredients' | 'kitchen-settings';
+export type Topic = 'orders' | 'tables' | 'notif' | 'stock' | 'catalog' | 'ingredients' | 'kitchen-settings' | 'shift';
 
 export const live = ref(false);
 let socket: Socket | null = null;

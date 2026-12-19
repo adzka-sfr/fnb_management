@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import Icon from '../components/Icon.vue';
 import { clock, longDate, rp } from '../lib/format';
-import type { NavItem } from '../lib/types';
+import { ROLE_LABEL, type NavItem } from '../lib/types';
 import { ROUTE_OF } from '../router';
 import { useSession } from '../stores/session';
 import { useCart } from '../stores/cart';
@@ -28,7 +28,7 @@ onBeforeUnmount(() => clearInterval(timer));
 
 const current = computed(() => (route.meta.menu as string | undefined) ?? (route.params.id as string | undefined) ?? '');
 const first = computed(() => s.me!.user.name.split(' ')[0]);
-const roleLabel = computed(() => ({ OWNER: 'Pemilik', CASHIER: 'Kasir', KITCHEN: 'Dapur', SUPER_ADMIN: 'Admin' })[s.me!.user.role]);
+const roleLabel = computed(() => ROLE_LABEL[s.me!.user.role] ?? s.me!.user.role);
 const brand = computed(() => (s.me?.outlet?.name ?? 'Kasir').split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase());
 
 function go(id: string) {

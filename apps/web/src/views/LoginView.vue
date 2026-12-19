@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ROLE_LABEL } from '../lib/types';
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { api, ApiError, tokens } from '../lib/api';
@@ -6,7 +7,7 @@ import { clock, longDate } from '../lib/format';
 import type { Theme } from '../lib/theme';
 import { useSession } from '../stores/session';
 
-interface Staff { id: string; name: string; role: 'CASHIER' | 'KITCHEN'; initials: string }
+interface Staff { id: string; name: string; role: string; initials: string }
 interface DeviceInfo { outlet: { id: string; name: string; code: string; address: string | null }; device: { id: string; name: string }; staff: Staff[]; theme: Theme }
 
 const router = useRouter();
@@ -27,7 +28,7 @@ const email = ref('');
 const password = ref('');
 const emailMsg = ref('');
 
-const roleLabel = (r: string) => (r === 'KITCHEN' ? 'Dapur' : 'Kasir');
+const roleLabel = (r: string) => ROLE_LABEL[r] ?? r;
 const outletName = computed(() => device.value?.outlet.name ?? 'Kasir F&B');
 const outletSub = computed(() => device.value?.outlet.address ?? 'Aplikasi kasir dan manajemen outlet');
 const brandInitials = computed(() =>

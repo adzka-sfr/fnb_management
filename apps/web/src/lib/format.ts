@@ -15,11 +15,29 @@ export const todayISO = () => {
   const d = new Date();
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 };
-/** Hitung pajak dan total; aturan sama dengan server. */
-export function calcTotals(lines: { unit: number; qty: number }[], taxRate: number) {
+export interface PriceRules { taxRate: number; serviceRate?: number; roundTo?: number; roundMode?: string }
+export interface Discount { rate?: number; amount?: number }
+export function roundTotal(value: number, roundTo = 0, mode = 'nearest') {
+  if (!roundTo || roundTo <= 1) return value;
+  const f = mode === 'up' ? Math.ceil : mode === 'down' ? Math.floor : Math.round;
+  return f(value / roundTo) * roundTo;
+}
+/**
+ * Hitung diskon, service, pajak, pembulatan, total. Aturan sama persis dengan server (apps/api/src/common/pricing.ts):
+ * subtotal − diskon = dasar; service = dasar × service%; pajak = (dasar + service) × pajak%; total dibulatkan.
+ */
+export function calcTotals(lines: { unit: number; qty: number }[], rules: PriceRules | number, disc: Discount = {}) {
+  const r: PriceRules = typeof rules === 'number' ? { taxRate: rules } : rules;
   const subtotal = lines.reduce((s, l) => s + l.unit * l.qty, 0);
-  const tax = Math.round((subtotal * taxRate) / 100);
-  return { subtotal, tax, total: subtotal + tax };
+  const discountRate = Math.max(0, Math.min(100, Math.round(disc.rate ?? 0)));
+  const raw = discountRate ? Math.round((subtotal * discountRate) / 100) : Math.round(disc.amount ?? 0);
+  const discount = Math.max(0, Math.min(subtotal, raw));
+  const base = subtotal - discount;
+  const service = Math.round((base * (r.serviceRate ?? 0)) / 100);
+  const tax = Math.round(((base + service) * r.taxRate) / 100);
+  const pre = base + service + tax;
+  const total = roundTotal(pre, r.roundTo, r.roundMode);
+  return { subtotal, discount, discountRate, service, tax, rounding: total - pre, total };
 }
 /** ID berurutan waktu (UUID v7) untuk kunci idempoten transaksi. */
 export function uuidv7() {

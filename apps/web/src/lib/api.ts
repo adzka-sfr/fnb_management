@@ -1,5 +1,5 @@
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public code?: string) {
     super(message);
   }
 }
@@ -41,7 +41,7 @@ export async function api<T = unknown>(path: string, opts: { method?: string; bo
     const raw = data?.message;
     const msg = Array.isArray(raw) ? raw[0] : raw || `Terjadi kesalahan (${res.status})`;
     if (res.status === 401 && opts.auth !== false && tokens.session) onUnauthorized();
-    throw new ApiError(res.status, msg);
+    throw new ApiError(res.status, msg, data?.code);
   }
   return data as T;
 }

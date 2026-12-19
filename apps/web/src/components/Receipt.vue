@@ -50,9 +50,19 @@ const modText = (it: Order['items'][number]) => it.modifiers.map((m) => (m.name 
     </div>
     <div style="border-top: 1px dashed #8a8a8a; margin: 8px 0" />
     <div style="display: flex; justify-content: space-between"><span>Subtotal</span><span>{{ num(order.subtotal) }}</span></div>
+    <div v-if="order.discount" style="display: flex; justify-content: space-between"><span>Diskon{{ order.discountRate ? ' ' + order.discountRate + '%' : '' }}</span><span>-{{ num(order.discount) }}</span></div>
+    <div v-if="order.service" style="display: flex; justify-content: space-between"><span>Service {{ order.serviceRate }}%</span><span>{{ num(order.service) }}</span></div>
     <div v-if="order.taxRate" style="display: flex; justify-content: space-between"><span>Pajak {{ order.taxRate }}%</span><span>{{ num(order.tax) }}</span></div>
+    <div v-if="order.rounding" style="display: flex; justify-content: space-between"><span>Pembulatan</span><span>{{ order.rounding < 0 ? '-' : '' }}{{ num(Math.abs(order.rounding)) }}</span></div>
     <div :style="{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: size + 1.5 + 'px' }"><span>TOTAL</span><span>{{ num(order.total) }}</span></div>
-    <template v-if="order.payment && d.showPayment">
+    <template v-if="d.showPayment && order.payments?.length">
+      <template v-for="(p, i) in order.payments" :key="i">
+        <div style="display: flex; justify-content: space-between"><span>{{ p.label }}</span><span>{{ num(p.method === 'CASH' ? p.received : p.amount) }}</span></div>
+        <div v-if="p.ref" style="padding-left: 10px; font-size: 0.92em">Ref: {{ p.ref }}</div>
+      </template>
+      <div v-if="order.payments.some((p) => p.change)" style="display: flex; justify-content: space-between"><span>Kembali</span><span>{{ num(order.payments.reduce((a, p) => a + p.change, 0)) }}</span></div>
+    </template>
+    <template v-else-if="order.payment && d.showPayment">
       <div style="display: flex; justify-content: space-between"><span>Tunai</span><span>{{ num(order.payment.received) }}</span></div>
       <div style="display: flex; justify-content: space-between"><span>Kembali</span><span>{{ num(order.payment.change) }}</span></div>
     </template>

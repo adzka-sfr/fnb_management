@@ -31,6 +31,10 @@ const router = createRouter({
         { path: 'meja', name: 'tables', component: () => import('./views/TablesView.vue'), meta: { menu: 'tables' } },
         { path: 'stok', name: 'stock', component: () => import('./views/StockView.vue'), meta: { menu: 'stock' } },
         { path: 'dapur', name: 'kitchen', component: () => import('./views/KitchenView.vue'), meta: { menu: 'kitchen' } },
+        { path: 'kas', name: 'shift', component: () => import('./views/ShiftView.vue'), meta: { menu: 'shift' } },
+        { path: 'laporan', name: 'reports', component: () => import('./views/ReportsView.vue'), meta: { menu: 'reports' } },
+        { path: 'jejak-aktivitas', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { menu: 'audit' } },
+        { path: 'pengaturan/pajak', name: 'billing', component: () => import('./views/BillingView.vue'), meta: { menu: 'billing' } },
         { path: 'segera/:id', name: 'soon', component: () => import('./views/ComingSoonView.vue') },
       ],
     },
@@ -41,6 +45,7 @@ const router = createRouter({
 export const ROUTE_OF: Record<string, string> = {
   pos: 'pos', orders: 'orders', summary: 'summary', products: 'products', optset: 'optset', navset: 'navset', outlet: 'outlet',
   theme: 'theme', receipt: 'receipt', accounts: 'accounts', devices: 'devices', profile: 'profile', security: 'security', ingredients: 'ingredients', stock: 'stock', kitchen: 'kitchen', tables: 'tables',
+  shift: 'shift', reports: 'reports', audit: 'audit', billing: 'billing',
 };
 
 router.beforeEach(async (to) => {

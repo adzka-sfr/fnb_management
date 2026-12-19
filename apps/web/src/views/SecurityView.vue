@@ -3,9 +3,10 @@ import { computed, onMounted, ref } from 'vue';
 import { api } from '../lib/api';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
+import { ROLE_LABEL } from '../lib/types';
 
-interface Account { id: string; name: string; role: 'OWNER' | 'CASHIER' | 'KITCHEN'; idleMinutes: number | null }
-interface Sec { owner: number; cashier: number; kitchen: number; accounts: Account[] }
+interface Account { id: string; name: string; role: string; idleMinutes: number | null }
+interface Sec { owner: number; cashier: number; kitchen: number; manager: number; waiter: number; warehouse: number; accounts: Account[] }
 
 const s = useSession();
 const toast = useToast();
@@ -18,9 +19,13 @@ const QUICK = [0, 5, 15, 30, 60, 120];
 const ROLES = [
   { key: 'cashier', role: 'CASHIER', label: 'Kasir', hint: 'Disarankan 5 sampai 15 menit supaya laci kasir tidak dipakai orang lain.' },
   { key: 'owner', role: 'OWNER', label: 'Pemilik', hint: 'Berlaku saat kamu masuk dengan email di perangkat mana pun.' },
+  { key: 'manager', role: 'MANAGER', label: 'Manajer', hint: 'Manajer bisa menyetujui void dan diskon, jadi jangan dibiarkan terbuka terlalu lama.' },
+  { key: 'waiter', role: 'WAITER', label: 'Pelayan', hint: 'Pelayan berpindah-pindah perangkat; 5 sampai 15 menit cukup.' },
   { key: 'kitchen', role: 'KITCHEN', label: 'Dapur', hint: 'Layar dapur biasanya dibiarkan menyala, jadi bawaannya Tidak pernah.' },
+  { key: 'warehouse', role: 'WAREHOUSE', label: 'Gudang', hint: 'Untuk pencatatan stok dan bahan baku.' },
 ] as const;
-const roleLabel = (r: string) => ({ OWNER: 'Pemilik', CASHIER: 'Kasir', KITCHEN: 'Dapur' })[r] ?? r;
+const roleLabel = (r: string) => ROLE_LABEL[r] ?? r;
+const KEY_OF: Record<string, (typeof ROLES)[number]['key']> = { OWNER: 'owner', CASHIER: 'cashier', KITCHEN: 'kitchen', MANAGER: 'manager', WAITER: 'waiter', WAREHOUSE: 'warehouse' };
 
 function load(r: Sec) {
   f.value = r;
@@ -37,7 +42,7 @@ onMounted(async () => {
 const label = (m: number) => (m === 0 ? 'Tidak pernah' : m < 60 || m % 60 ? `${m} menit` : `${m / 60} jam`);
 function roleMinutes(role: string) {
   if (!f.value) return 0;
-  return role === 'OWNER' ? f.value.owner : role === 'KITCHEN' ? f.value.kitchen : f.value.cashier;
+  return f.value[KEY_OF[role] ?? 'cashier'];
 }
 const valid = (v: number) => Number.isInteger(v) && v >= 0 && v <= 720;
 const errors = computed(() => {
@@ -56,7 +61,7 @@ async function save() {
   saving.value = true;
   try {
     const overrides = Object.fromEntries(Object.entries(custom.value).map(([id, v]) => [id, v === '' ? null : Number(v)]));
-    load(await api<Sec>('/settings/security', { method: 'PUT', body: { owner: Number(f.value.owner), cashier: Number(f.value.cashier), kitchen: Number(f.value.kitchen), overrides } }));
+    load(await api<Sec>('/settings/security', { method: 'PUT', body: { ...Object.fromEntries(ROLES.map((r) => [r.key, Number(f.value![r.key])])), overrides } }));
     await s.loadMe();
     toast.ok('Pengaturan keamanan disimpan. Berlaku saat akun masuk berikutnya atau saat layar dimuat ulang.');
   } catch (e) {

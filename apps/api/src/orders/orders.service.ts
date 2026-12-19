@@ -468,6 +468,11 @@ export class OrdersService {
     return this.kitchenStep(u, id, done ? 'done' : 'undo');
   }
 
+  async openBills(u: AuthUser) {
+    const rows = await this.prisma.order.findMany({ where: { outletId: u.oid!, status: 'OPEN' }, orderBy: { createdAt: 'asc' }, include: orderInclude, take: 100 });
+    return rows.map(present);
+  }
+
   async list(u: AuthUser, date?: string, status?: string) {
     const day = date && /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : localDate();
     if (u.role !== 'OWNER' && u.role !== 'MANAGER' && day !== localDate()) throw new ForbiddenException('Kasir hanya bisa melihat pesanan hari ini');

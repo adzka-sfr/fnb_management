@@ -115,10 +115,11 @@ async function saveCfg() {
               <div class="num" style="text-align: right; font-weight: 800; font-size: 20px" :style="{ color: waitColor(o) }">{{ mins(o.createdAt) }}′</div>
             </header>
             <ul style="list-style: none; margin: 0; padding: 8px 14px; display: flex; flex-direction: column; gap: 8px; flex: 1">
-              <li v-for="it in o.items" :key="it.id" style="display: flex; gap: 10px">
+              <li v-for="it in o.items" :key="it.id" :style="{ display: 'flex', gap: '10px', opacity: (o.lastBatch ?? 1) > 1 && (it.batch ?? 1) < (o.lastBatch ?? 1) ? 0.55 : 1 }">
                 <span class="num" style="min-width: 30px; height: 30px; border-radius: 8px; background: var(--accent-soft); color: var(--accent-text); display: grid; place-items: center; font-weight: 800">{{ it.qty }}</span>
                 <span style="flex: 1; min-width: 0">
                   <span style="font-weight: 700; font-size: 15px">{{ it.name }}</span>
+                  <span v-if="(o.lastBatch ?? 1) > 1 && it.batch === o.lastBatch" class="chip" style="margin-left: 6px; background: var(--warn); color: #fff; font-size: 11px">Tambahan baru</span>
                   <span v-if="it.modifiers.length" style="display: block; font-size: 13px; color: var(--accent-text); font-weight: 600">{{ modText(it) }}</span>
                   <span v-if="it.note" style="display: block; font-size: 13px; font-style: italic; color: var(--warn); font-weight: 600">Catatan: {{ it.note }}</span>
                 </span>

@@ -30,7 +30,7 @@ class OutletDto {
   @IsString() @Length(1, 120) name: string;
   @IsOptional() @IsString() @Length(0, 255) address?: string;
   @IsOptional() @IsString() @Length(0, 30) phone?: string;
-  @IsInt() @Min(0) @Max(100) taxRate: number;
+  @IsOptional() @IsInt() @Min(0) @Max(100) taxRate?: number; // sekarang diatur di Pajak, service & bayar
 }
 
 class ReceiptDto {
