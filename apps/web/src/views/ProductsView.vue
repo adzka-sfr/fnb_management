@@ -7,7 +7,7 @@ import ImageCropper from '../components/ImageCropper.vue';
 import ProductPicker from '../components/ProductPicker.vue';
 import { api } from '../lib/api';
 import { initials, num, rp } from '../lib/format';
-import { stockColor, stockState, stockText } from '../lib/stock';
+import { LOW_STOCK, stockColor, stockState, stockText } from '../lib/stock';
 import { CATEGORY_ICONS } from '../lib/icons';
 import type { Category, Product } from '../lib/types';
 import { useCatalog } from '../stores/catalog';
@@ -69,18 +69,18 @@ async function moveCat(i: number, dir: number) {
 }
 
 // ===== Produk =====
-interface PForm { id?: string; name: string; categoryId: string; priceTxt: string; isSignature: boolean; soldOut: boolean; imageUrl: string | null; track: boolean; stockTxt: string }
+interface PForm { id?: string; name: string; categoryId: string; priceTxt: string; isSignature: boolean; soldOut: boolean; imageUrl: string | null; track: boolean; stockTxt: string; lowTxt: string }
 const pForm = ref<PForm | null>(null);
 const file = ref<File | null>(null);
 const preview = ref<string | null>(null);
 const saving = ref(false);
 function newProduct() {
-  pForm.value = { name: '', categoryId: selCat.value !== 'all' ? selCat.value : cats.value[0]?.id ?? '', priceTxt: '', isSignature: false, soldOut: false, imageUrl: null, track: false, stockTxt: '' };
+  pForm.value = { name: '', categoryId: selCat.value !== 'all' ? selCat.value : cats.value[0]?.id ?? '', priceTxt: '', isSignature: false, soldOut: false, imageUrl: null, track: false, stockTxt: '', lowTxt: '' };
   file.value = null;
   preview.value = null;
 }
 function editProduct(p: Product) {
-  pForm.value = { id: p.id, name: p.name, categoryId: p.categoryId, priceTxt: num(p.price), isSignature: p.isSignature, soldOut: p.soldOut, imageUrl: p.imageUrl, track: p.stock !== null, stockTxt: p.stock !== null ? String(p.stock) : '' };
+  pForm.value = { id: p.id, name: p.name, categoryId: p.categoryId, priceTxt: num(p.price), isSignature: p.isSignature, soldOut: p.soldOut, imageUrl: p.imageUrl, track: p.stock !== null, stockTxt: p.stock !== null ? String(p.stock) : '', lowTxt: p.lowStockAt != null ? String(p.lowStockAt) : '' };
   file.value = null;
   preview.value = p.imageUrl;
 }
@@ -111,7 +111,8 @@ async function saveProduct() {
   saving.value = true;
   const ok = await run(async () => {
     const stock = f.track ? parseInt(f.stockTxt.replace(/\D/g, '') || '0', 10) : null;
-    const body = { name: f.name, categoryId: f.categoryId, price, isSignature: f.isSignature, soldOut: f.soldOut, stock };
+    const lowStockAt = f.track && f.lowTxt.trim() ? parseInt(f.lowTxt.replace(/\D/g, '') || '0', 10) : null;
+    const body = { name: f.name, categoryId: f.categoryId, price, isSignature: f.isSignature, soldOut: f.soldOut, stock, lowStockAt };
     const saved = f.id ? await api<Product>(`/catalog/products/${f.id}`, { method: 'PATCH', body }) : await api<Product>('/catalog/products', { body });
     if (file.value) {
       const form = new FormData();
@@ -338,6 +339,10 @@ async function quick(p: Product, patch: Partial<Product>) {
         <input v-if="pForm.track" v-model="pForm.stockTxt" class="input num" inputmode="numeric" aria-label="Jumlah stok" placeholder="0" style="width: 96px; text-align: center" />
         <Toggle v-model="pForm.track" label="Lacak stok" />
       </div>
+      <label v-if="pForm.track" style="display: flex; align-items: center; justify-content: space-between; gap: 12px">
+        <span><b>Batas menipis</b><br /><span style="font-size: 13px; color: var(--muted)">Peringatan muncul bila stok sama atau di bawah angka ini. Kosong = {{ LOW_STOCK }}</span></span>
+        <input v-model="pForm.lowTxt" class="input num" inputmode="numeric" aria-label="Batas stok menipis" :placeholder="String(LOW_STOCK)" style="width: 96px; text-align: center" />
+      </label>
     </form>
     <template #footer>
       <div style="display: flex; gap: 8px">

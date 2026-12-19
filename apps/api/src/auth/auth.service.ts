@@ -3,7 +3,8 @@ import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccessService } from '../access/access.service';
-import { SettingsService } from '../settings/settings.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { SettingsService, idleFor } from '../settings/settings.service';
 import type { AuthUser } from '../common/auth-user';
 import type { Device, Outlet, User } from '../generated/prisma/client';
 
@@ -36,6 +37,7 @@ export class AuthService {
     private jwt: JwtService,
     private access: AccessService,
     private settings: SettingsService,
+    private rt: RealtimeGateway,
   ) {}
 
   private session(user: User, outletId: string | null) {
@@ -135,10 +137,11 @@ export class AuthService {
       orderBy: [{ role: 'desc' }, { name: 'asc' }],
       select: { id: true, name: true, role: true },
     });
+    const allowed = staffFilter(outlet.device.staffIds);
     return {
       outlet: { id: outlet.id, name: outlet.name, code: outlet.code, address: outlet.address },
       device: { id: outlet.device.id, name: outlet.device.name },
-      staff: staff.map((s) => ({ ...s, initials: initials(s.name) })),
+      staff: staff.filter((s) => !allowed || allowed.has(s.id)).map((s) => ({ ...s, initials: initials(s.name) })),
       theme: await this.settings.getTheme(outlet.tenantId),
     };
   }
@@ -150,6 +153,8 @@ export class AuthService {
     });
     if (user?.role === 'OWNER') throw new ForbiddenException('Pemilik masuk dengan email dan kata sandi, bukan PIN');
     if (!user || !user.pinHash) throw new UnauthorizedException('Karyawan tidak ditemukan');
+    const allowed = staffFilter(outlet.device.staffIds);
+    if (allowed && !allowed.has(user.id)) throw new ForbiddenException('Akun ini tidak diizinkan masuk di perangkat ini');
     if (user.pinLockedUntil && user.pinLockedUntil > new Date()) {
       const mins = Math.ceil((user.pinLockedUntil.getTime() - Date.now()) / 60000);
       throw new ForbiddenException(`Terlalu banyak PIN salah. Coba lagi dalam ${mins} menit, atau minta pemilik membuka kunci.`);
@@ -160,6 +165,7 @@ export class AuthService {
         where: { id: user.id },
         data: fails >= MAX_PIN_FAIL ? { failedPinCount: 0, pinLockedUntil: new Date(Date.now() + LOCK_MINUTES * 60000) } : { failedPinCount: fails },
       });
+      if (fails >= MAX_PIN_FAIL) this.rt.emit(outlet.id, 'notif');
       throw new UnauthorizedException(
         fails >= MAX_PIN_FAIL ? `PIN salah ${MAX_PIN_FAIL} kali. Dikunci ${LOCK_MINUTES} menit, atau minta pemilik membuka kunci.` : `PIN salah. Sisa ${MAX_PIN_FAIL - fails} percobaan.`,
       );
@@ -195,8 +201,13 @@ export class AuthService {
       nav,
       bottom: this.access.bottom(nav, cfg),
       theme,
-      security,
+      security: { idleMinutes: idleFor(security, user.role, user.idleMinutes) },
       receipt,
     };
   }
+}
+
+/** Daftar karyawan yang boleh tampil di perangkat; null = semua karyawan outlet. */
+function staffFilter(raw: unknown): Set<string> | null {
+  return Array.isArray(raw) ? new Set(raw.filter((x): x is string => typeof x === 'string')) : null;
 }

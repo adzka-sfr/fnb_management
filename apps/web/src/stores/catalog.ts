@@ -9,14 +9,17 @@ export const useCatalog = defineStore('catalog', () => {
   const loading = ref(false);
   const error = ref('');
 
-  async function load() {
-    loading.value = true;
-    error.value = '';
+  /** quiet = muat ulang di latar (kabar realtime) tanpa indikator memuat dan tanpa menimpa pesan galat. */
+  async function load(quiet = false) {
+    if (!quiet) {
+      loading.value = true;
+      error.value = '';
+    }
     try {
       data.value = await api<Catalog>('/catalog');
       loaded.value = true;
     } catch (e) {
-      error.value = (e as Error).message;
+      if (!quiet) error.value = (e as Error).message;
     } finally {
       loading.value = false;
     }

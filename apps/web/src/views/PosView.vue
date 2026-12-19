@@ -14,6 +14,9 @@ import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
 import { useNotif } from '../stores/notif';
 import { stockColor, stockState, stockText } from '../lib/stock';
+import FloorMap from '../components/FloorMap.vue';
+import { useLive } from '../lib/realtime';
+import type { FloorObject } from '../lib/types';
 
 const catalog = useCatalog();
 const cart = useCart();
@@ -33,14 +36,41 @@ let mutationId = uuidv7(); // kunci idempoten: klik ganda tidak membuat transaks
 
 // Daftar meja dari pemilik. Kalau kosong, kasir mengetik nomor meja sendiri.
 const tables = ref<DiningTable[]>([]);
+const floor = ref<FloorObject[]>([]);
 const showTables = ref(false);
+const tableView = ref<'grid' | 'map'>((localStorage.getItem('fnb.posTableView') as 'grid' | 'map') || 'grid');
+function setTableView(v: 'grid' | 'map') {
+  tableView.value = v;
+  localStorage.setItem('fnb.posTableView', v);
+}
 async function loadTables() {
   try {
-    tables.value = (await api<DiningTable[]>('/tables')).filter((t) => t.active);
+    const [t, f] = await Promise.all([api<DiningTable[]>('/tables'), api<FloorObject[]>('/tables/floor').catch(() => [] as FloorObject[])]);
+    tables.value = t.filter((x) => x.active);
+    floor.value = f;
   } catch {
     tables.value = [];
   }
 }
+const hasMap = computed(() => tables.value.some((t) => t.x != null));
+const mapAreas = computed(() => {
+  const names = new Set<string>();
+  for (const t of tables.value) if (t.x != null) names.add(t.area ?? '');
+  return [...names].map((name) => ({ name, tables: tables.value.filter((t) => (t.area ?? '') === name && t.x != null), objects: floor.value.filter((o) => (o.area ?? '') === name) }));
+});
+const tableHint = (t: DiningTable) => (t.openOrders ? 'Belum bayar' : t.occupied ? 'Terisi, lunas' : t.seats ? t.seats + ' kursi' : 'Kosong');
+async function releaseTable(t: DiningTable) {
+  try {
+    await api(`/tables/${t.id}/release`, { body: {} });
+    toast.ok(`Meja ${t.name} dikosongkan`);
+    loadTables();
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
+// kabar dari perangkat lain: stok/menu berubah, meja terisi/dikosongkan
+useLive(['catalog', 'stock'], () => catalog.load(true));
+useLive(['tables'], loadTables);
 const tableAreas = computed(() => {
   const map = new Map<string, DiningTable[]>();
   for (const t of tables.value) map.set(t.area || 'Meja', [...(map.get(t.area || 'Meja') ?? []), t]);
@@ -191,7 +221,7 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
         </div>
         <p v-if="catalog.error" role="alert" style="color: var(--danger); font-weight: 600">{{ catalog.error }} <button class="btn" @click="catalog.load()">Coba lagi</button></p>
         <section v-for="sec in sections" :key="sec.id" style="display: flex; flex-direction: column; gap: 10px">
-          <h3 v-if="sec.label" class="sec-label"><Icon :name="sec.icon" :size="16" />{{ sec.label }}<span class="num" style="font-weight: 600; color: var(--muted)">{{ sec.items.length }}</span></h3>
+          <h3 v-if="sec.label" class="sec-label"><span class="sec-icon"><Icon :name="sec.icon" :size="17" /></span>{{ sec.label }}<span class="num sec-count">{{ sec.items.length }} menu</span></h3>
           <div class="menu-grid">
             <button
               v-for="p in sec.items"
@@ -286,25 +316,39 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
       </button>
     </div>
   </Sheet>
-  <Sheet v-if="showTables" title="Pilih meja" subtitle="Meja kuning sedang terisi (ada pesanan belum dibayar)" :width="560" :z="62" @close="showTables = false">
+  <Sheet v-if="showTables" title="Pilih meja" subtitle="Kuning = belum bayar · Biru = terisi tapi sudah lunas" :width="tableView === 'map' && hasMap ? 900 : 560" :z="62" @close="showTables = false">
     <div style="display: flex; flex-direction: column; gap: 14px">
-      <section v-for="a in tableAreas" :key="a.name" style="display: flex; flex-direction: column; gap: 8px">
-        <h3 style="margin: 0; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted)">{{ a.name }}</h3>
-        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px">
-          <button
-            v-for="t in a.items"
-            :key="t.id"
-            class="press num"
-            :aria-pressed="cart.tableNo === t.name"
-            :aria-label="'Meja ' + t.name + (t.openOrders ? ', terisi' : '')"
-            :style="{ minHeight: '68px', borderRadius: '14px', border: '2px solid ' + (cart.tableNo === t.name ? 'var(--accent)' : t.openOrders ? 'var(--warn)' : 'var(--border)'), background: cart.tableNo === t.name ? 'var(--accent)' : t.openOrders ? 'color-mix(in srgb, var(--warn) 12%, var(--surface))' : 'var(--surface)', color: cart.tableNo === t.name ? 'var(--on-accent)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' }"
-            @click="pickTable(t)"
-          >
-            <span style="font-size: 20px; font-weight: 800">{{ t.name }}</span>
-            <span style="font-size: 11px; font-weight: 600; opacity: 0.85">{{ t.openOrders ? 'Terisi' : t.seats ? t.seats + ' kursi' : 'Kosong' }}</span>
-          </button>
-        </div>
-      </section>
+      <div v-if="hasMap" role="tablist" aria-label="Tampilan meja" style="display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-2); align-self: flex-start">
+        <button role="tab" :aria-selected="tableView === 'grid'" class="press tv" :class="{ on: tableView === 'grid' }" @click="setTableView('grid')"><Icon name="all" :size="16" />Daftar</button>
+        <button role="tab" :aria-selected="tableView === 'map'" class="press tv" :class="{ on: tableView === 'map' }" @click="setTableView('map')"><Icon name="map" :size="16" />Denah</button>
+      </div>
+      <template v-if="tableView === 'map' && hasMap">
+        <section v-for="a in mapAreas" :key="a.name" style="display: flex; flex-direction: column; gap: 6px">
+          <h3 style="margin: 0; font-size: 13px; font-weight: 800; color: var(--muted)">{{ a.name || 'Tanpa area' }}</h3>
+          <FloorMap :tables="a.tables" :objects="a.objects" :picked="cart.tableNo" @pick="pickTable" />
+        </section>
+      </template>
+      <template v-else>
+        <section v-for="a in tableAreas" :key="a.name" style="display: flex; flex-direction: column; gap: 8px">
+          <h3 style="margin: 0; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted)">{{ a.name }}</h3>
+          <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 8px">
+            <div v-for="t in a.items" :key="t.id" style="display: flex; flex-direction: column; gap: 4px">
+              <button
+                class="press num"
+                :aria-pressed="cart.tableNo === t.name"
+                :aria-label="'Meja ' + t.name + ', ' + tableHint(t)"
+                :style="{ minHeight: '68px', borderRadius: '14px', border: '2px solid ' + (cart.tableNo === t.name ? 'var(--accent)' : t.openOrders ? 'var(--warn)' : t.occupied ? '#2563eb' : 'var(--border)'), background: cart.tableNo === t.name ? 'var(--accent)' : t.openOrders ? 'color-mix(in srgb, var(--warn) 14%, var(--surface))' : t.occupied ? 'color-mix(in srgb, #2563eb 12%, var(--surface))' : 'var(--surface)', color: cart.tableNo === t.name ? 'var(--on-accent)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '2px' }"
+                @click="pickTable(t)"
+              >
+                <span style="font-size: 20px; font-weight: 800">{{ t.name }}</span>
+                <span style="font-size: 11px; font-weight: 600; opacity: 0.85">{{ tableHint(t) }}</span>
+              </button>
+              <button v-if="t.occupied && !t.openOrders" class="press" style="min-height: 32px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-2); font-size: 12px; font-weight: 700" :aria-label="'Kosongkan meja ' + t.name" @click="releaseTable(t)">Kosongkan</button>
+            </div>
+          </div>
+        </section>
+      </template>
+      <p style="margin: 0; font-size: 13px; color: var(--muted)">Meja yang sudah lunas tetap terisi sampai ditekan "Kosongkan" (pelanggan sudah pergi). Bisa juga dari menu Meja.</p>
     </div>
   </Sheet>
   <OptionDialog v-if="optFor" :product="optFor" @close="optFor = null" @add="addFromDialog" />
@@ -314,6 +358,10 @@ const nextLabel = computed(() => `${cart.itemCount} item`);
 
 <style scoped>
 .cat-head { font-size: 11px; font-weight: 700; color: var(--muted); padding: 10px 10px 4px; text-transform: uppercase; letter-spacing: 0.05em; }
-.sec-label { margin: 6px 0 0; display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: var(--accent-text); padding-bottom: 6px; border-bottom: 2px solid var(--accent-soft); }
+.sec-label { margin: 10px 0 0; display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 800; letter-spacing: -0.01em; color: var(--text); padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--accent) 10%, var(--bg)); border-left: 5px solid var(--accent); }
+.sec-label .sec-icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: var(--accent); color: var(--on-accent); flex: none; }
+.sec-label .sec-count { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--muted); }
+.tv { min-height: 40px; padding: 0 14px; border-radius: 9px; border: 0; background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
+.tv.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
 .cat-tile { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; }
 </style>

@@ -43,6 +43,10 @@ export class SettingsService {
     return normalizeSecurity(await this.get<Security>(tenantId, 'security'));
   }
 
+  async getKitchen(tenantId: string): Promise<KitchenSetting> {
+    return normalizeKitchen(await this.get<KitchenSetting>(tenantId, 'kitchen'));
+  }
+
   async getReceipt(tenantId: string): Promise<ReceiptDesign> {
     const saved = await this.get<ReceiptDesign>(tenantId, 'receipt');
     if (saved) return normalizeReceipt(saved);
@@ -52,14 +56,44 @@ export class SettingsService {
   }
 }
 
-// ===== Keamanan: keluar otomatis saat perangkat tidak dipakai =====
+// ===== Keamanan: keluar otomatis saat perangkat tidak dipakai, per peran =====
 export interface Security {
-  idleMinutes: number; // 0 = mati
+  owner: number; // menit; 0 = mati
+  cashier: number;
+  kitchen: number;
 }
-export const DEFAULT_SECURITY: Security = { idleMinutes: 15 };
-export function normalizeSecurity(raw: Partial<Security> | null | undefined): Security {
-  const n = Number(raw?.idleMinutes ?? DEFAULT_SECURITY.idleMinutes);
-  return { idleMinutes: Number.isFinite(n) ? Math.min(480, Math.max(0, Math.round(n))) : DEFAULT_SECURITY.idleMinutes };
+export const DEFAULT_SECURITY: Security = { owner: 30, cashier: 15, kitchen: 0 };
+const mins = (v: unknown, def: number) => {
+  const n = Number(v ?? def);
+  return Number.isFinite(n) ? Math.min(720, Math.max(0, Math.round(n))) : def;
+};
+export function normalizeSecurity(raw: (Partial<Security> & { idleMinutes?: number }) | null | undefined): Security {
+  // format lama: satu angka untuk semua (dapur tetap tidak keluar)
+  const legacy = raw?.idleMinutes;
+  return {
+    owner: mins(raw?.owner ?? legacy, DEFAULT_SECURITY.owner),
+    cashier: mins(raw?.cashier ?? legacy, DEFAULT_SECURITY.cashier),
+    kitchen: mins(raw?.kitchen, DEFAULT_SECURITY.kitchen),
+  };
+}
+/** Menit keluar otomatis untuk satu akun: pengaturan akun menang, lalu pengaturan peran. */
+export function idleFor(sec: Security, role: string, override: number | null | undefined): number {
+  if (override != null) return mins(override, 0);
+  if (role === 'OWNER') return sec.owner;
+  if (role === 'KITCHEN') return sec.kitchen;
+  return sec.cashier;
+}
+
+// ===== Dapur =====
+export interface KitchenSetting {
+  warnMinutes: number; // kartu berubah kuning
+  dangerMinutes: number; // kartu berubah merah
+}
+export const DEFAULT_KITCHEN: KitchenSetting = { warnMinutes: 10, dangerMinutes: 20 };
+export function normalizeKitchen(raw: Partial<KitchenSetting> | null | undefined): KitchenSetting {
+  const warn = mins(raw?.warnMinutes, DEFAULT_KITCHEN.warnMinutes) || DEFAULT_KITCHEN.warnMinutes;
+  const danger = mins(raw?.dangerMinutes, DEFAULT_KITCHEN.dangerMinutes);
+  return { warnMinutes: warn, dangerMinutes: danger > warn ? danger : warn + 5 };
 }
 
 // ===== Desain struk =====

@@ -53,7 +53,7 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pe
 - [ ] Login pemilik dengan email berhasil; sandi salah ditolak
 - [ ] Pemilik tidak muncul di layar PIN; masuk pemilik hanya lewat email + kata sandi
 - [ ] Keluar, lalu masuk sebagai Rina (PIN 1234); PIN salah 5x mengunci 5 menit
-- [ ] Kasir hanya melihat Kasir, Pesanan, Stok menu (lihat saja), Ringkasan; Pengaturan dan Menu & harga tidak ada
+- [ ] Kasir hanya melihat Kasir, Pesanan, Inventori (Stok menu lihat saja, Bahan baku), Ringkasan; Pengaturan dan Menu & harga tidak ada
 
 **Perangkat, keamanan, akun** *(baru)*
 - [ ] Pengaturan › Perangkat: alamat IP komputer tampil; buat link "Tablet kasir", QR dan link muncul
@@ -90,7 +90,7 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pe
 - [ ] Jual menu itu di kasir: stok berkurang. Batalkan pesanannya: stok kembali
 
 **Dapur** *(baru)*
-- [ ] Masuk sebagai Bayu (PIN 2468): hanya menu Dapur dan Stok menu
+- [ ] Masuk sebagai Bayu (PIN 2468): hanya menu Dapur, Stok menu, dan Bahan baku
 - [ ] Antrean menampilkan pesanan hari ini, paling lama di depan, dengan opsi dan catatan; warna berubah setelah 8 dan 15 menit
 - [ ] "Selesai" memindahkan pesanan ke "Baru selesai"; "Kembalikan" mengembalikannya
 - [ ] Pesanan baru dari kasir muncul di dapur dalam 10 detik
@@ -118,10 +118,55 @@ Data contoh: 12 kategori, 38 menu (7 dengan stok), 10 meja, 6 grup opsi, akun pe
 - [ ] Laptop: menu samping; tablet: menu samping ringkas; HP: bar bawah + "Lainnya"
 - [ ] Header tetap terlihat saat halaman digulir
 
+**Hasil uji PR 2, putaran 2** *(baru: perbaikan + tambahan dari catatan Notion)*
+
+*Bug yang diperbaiki*
+- [ ] Daftar menu › ubah menu › nyalakan/matikan Signature, Stok habis, Lacak stok: jendela **tidak tertutup** sampai Simpan/Batal ditekan
+- [ ] Bayar langsung untuk dine-in Meja 3: setelah struk, buka **Pilih meja** lagi: Meja 3 tetap **Terisi** (biru "Terisi, lunas") sampai ditekan **Kosongkan**
+- [ ] Perangkat kasir: tunggu keluar otomatis (atau matikan Wi-Fi sebentar lalu nyalakan). Layar kembali ke **PIN kasir & dapur**, bukan login email pemilik. Bila server belum terjangkau muncul "Server belum terjangkau" dan otomatis kembali ke layar PIN
+
+*Keamanan dan akun*
+- [ ] Pengaturan sekarang terpisah: **Profil saya** (nama, email, sandi pemilik) dan **Keamanan** (keluar otomatis)
+- [ ] Keamanan: isi menit bebas per peran (Kasir, Pemilik, Dapur), 0 = tidak pernah; tombol cepat 5/15/30 menit, 1/2 jam
+- [ ] Keamanan › Khusus per akun: beri Rina 1 menit, Dimas ikut peran. Rina keluar setelah 1 menit, Dimas mengikuti menit Kasir
+- [ ] Profil saya › Ganti kata sandi: saat mengetik ulang muncul langsung "Lanjutkan mengetik…", "✕ Belum sama", atau "✓ Sandi cocok"; tombol baru aktif bila cocok dan minimal 8 karakter
+- [ ] Perangkat › **Karyawan**: pilih hanya Rina untuk satu perangkat. Di perangkat itu layar PIN hanya menampilkan Rina; Dimas ditolak walau tahu PIN-nya
+
+*Realtime antar perangkat (WebSocket)*
+- [ ] Buka Dapur di satu perangkat dan Kasir di perangkat lain. Pesanan baru muncul di dapur **seketika** (tanpa menunggu 10 detik)
+- [ ] Lonceng menampilkan titik hijau "Langsung" bila tersambung; matikan server sebentar: berubah "Menyambung…", lalu pulih sendiri
+- [ ] Lonceng kasir/pelayan menampilkan "… siap diantar" begitu dapur menekan Selesai, dengan tombol **Sudah diantar**
+- [ ] Ubah stok atau menu sebagai pemilik: layar kasir lain ikut berubah tanpa dimuat ulang
+
+*Kasir (POS)*
+- [ ] Label kategori (Kopi, Teh, …) lebih besar, berlatar dan bergaris warna aksen, jelas berbeda dari kartu menu
+- [ ] Bayar: **numpad di layar** (1-9, 000, 0, hapus) dan tombol nominal cepat; keyboard HP/tablet tidak muncul. Di laptop, ketik angka dan Enter juga bisa
+- [ ] Stok menu: kolom **Batas menipis** per menu (kosong = 5). Ubah batas Croissant ke 10: tanda "menipis" mengikuti angka itu. Bisa juga diisi di form ubah menu
+
+*Meja dan denah*
+- [ ] Meja › **Gambar denah**: pilih area, tambah Dinding, Pintu, Jendela, Zona, Bar/Kasir, Toilet, Tangga, Tanaman, Tulisan
+- [ ] "Taruh semua" meja area itu, geser meja, tarik kotak kecil di pojok untuk ubah ukuran, putar ±15°/90°, bentuk Kotak/Bundar, tambah/kurangi **kursi** (kursi tergambar di sekeliling meja)
+- [ ] Simpan denah, lalu tab **Denah**: warna meja hijau kosong, kuning belum bayar, biru terisi-lunas
+- [ ] Di kasir, **Pilih meja** › tab **Denah**: ketuk meja di gambar untuk memilihnya
+- [ ] Tombol **Kosongkan meja** ada di daftar meja kasir dan halaman Meja; ditolak bila masih ada pesanan belum dibayar
+
+*Dapur*
+- [ ] Dua kolom: kiri **Antrean**, kanan **Siap diantar** (di HP jadi dua tab). Selesai memindahkan kartu ke Siap diantar; pelayan menekan **Sudah diantar**; "Baru diantar" bisa dibatalkan
+- [ ] Pemilik: tombol **Batas waktu** di Dapur, ubah kuning/merah (mis. 5 dan 10 menit); warna kartu di semua layar dapur langsung mengikuti
+
+*Bahan baku* (Inventori › Bahan baku)
+- [ ] Data contoh: Gas LPG, Beras, Es batu, Gula, Biji kopi, Susu UHT, Minyak goreng (menipis)
+- [ ] Pemilik menambah bahan (nama, satuan, stok awal, batas menipis); kasir/dapur tidak bisa menambah, tetapi bisa mencatat
+- [ ] Catat **Masuk**, **Pakai**, **Terbuang**, **Hitung ulang**; pratinjau "Stok menjadi …"; pemakaian melebihi stok ditolak
+- [ ] Riwayat menampilkan siapa, kapan, catatan, dan stok setelahnya; bahan menipis/habis muncul di lonceng
+
 ## 5. Asumsi dari catatan uji
 
 - **Perangkat unik**: link aktivasi hanya bisa dipakai satu perangkat dan berlaku 24 jam. Perangkat yang sedang aktif tidak bisa "dipinjam" lewat link yang sama; untuk perangkat pengganti, buat link baru (yang lama otomatis dicabut). Pemilik yang masuk dengan email di perangkat baru juga mendaftarkan perangkat itu.
-- **Keluar otomatis** berlaku untuk pemilik dan kasir di semua perangkat outlet (bawaan 15 menit, bisa dimatikan). Akun dapur tidak ikut karena layar dapur memang dibiarkan menyala.
+- **Keluar otomatis** diatur per peran di Pengaturan › Keamanan (bawaan: kasir 15 menit, pemilik 30 menit, dapur tidak pernah) dan bisa dibuat khusus per akun. Untuk data lama yang dulu memakai satu angka, angka itu dipakai untuk pemilik dan kasir.
+- **Meja terisi** = ada pesanan dine-in hari ini yang mejanya belum dikosongkan. Pesanan lunas tetap membuat meja terisi (biru) sampai kasir/pelayan menekan **Kosongkan meja**. Pergantian hari otomatis mengosongkan semua meja.
+- **Bahan baku** di tahap ini dicatat manual (masuk, pakai, terbuang, hitung ulang). Pengurangan otomatis lewat resep menu tetap di Tahap 5.
+- **Realtime** memakai WebSocket (socket.io) lewat alamat yang sama (/api/socket.io). Bila koneksi putus, layar tetap memuat ulang tiap 10-20 detik sebagai cadangan.
 - **Stok** di tahap ini adalah stok menu siap jual (mis. roti, botolan). Stok bahan baku dengan resep tetap di Tahap 5. Hanya pemilik yang bisa mengubah stok; kasir dan dapur bisa melihat.
 - **Akun dapur** melihat antrean semua pesanan hari ini (termasuk yang belum dibayar) dan menandai selesai. Kasir tidak melihat menu Dapur kecuali pemilik mengizinkannya di Menu navigasi.
 - **Favorit** diganti **Signature**; menu yang dulu favorit otomatis menjadi Signature.

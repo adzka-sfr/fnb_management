@@ -7,7 +7,8 @@ import { api } from '../lib/api';
 import { clock, shortDate } from '../lib/format';
 import { useToast } from '../stores/toast';
 
-interface Device { id: string; name: string; status: 'ACTIVE' | 'WAITING' | 'EXPIRED'; code: string | null; codeExpiresAt: string | null; activatedAt: string | null; lastSeenAt: string | null; userAgent: string | null; createdAt: string }
+interface Device { id: string; name: string; status: 'ACTIVE' | 'WAITING' | 'EXPIRED'; code: string | null; codeExpiresAt: string | null; activatedAt: string | null; lastSeenAt: string | null; userAgent: string | null; staffIds: string[] | null; createdAt: string }
+interface Staff { id: string; name: string; role: string; active: boolean }
 const toast = useToast();
 const devices = ref<Device[]>([]);
 const addresses = ref<{ name: string; address: string }[]>([]);
@@ -27,8 +28,39 @@ const hostOptions = computed(() => {
 });
 const linkFor = (code: string) => `${location.protocol}//${host.value || location.hostname}${port}/aktivasi/${code}`;
 
+// Karyawan yang tampil di layar PIN tiap perangkat
+const staff = ref<Staff[]>([]);
+const picking = ref<{ device: Device; all: boolean; ids: Set<string> } | null>(null);
+const pinStaff = computed(() => staff.value.filter((x) => x.active && (x.role === 'CASHIER' || x.role === 'KITCHEN')));
+const staffName = (id: string) => staff.value.find((x) => x.id === id)?.name.split(' ')[0];
+function staffSummary(d: Device) {
+  if (!d.staffIds) return 'Semua karyawan';
+  if (!d.staffIds.length) return 'Tidak ada karyawan (hanya pemilik)';
+  return d.staffIds.map(staffName).filter(Boolean).join(', ');
+}
+function pickStaff(d: Device) {
+  picking.value = { device: d, all: !d.staffIds, ids: new Set(d.staffIds ?? pinStaff.value.map((x) => x.id)) };
+}
+function toggleStaff(id: string) {
+  const p = picking.value!;
+  p.ids.has(id) ? p.ids.delete(id) : p.ids.add(id);
+}
+async function saveStaff() {
+  const p = picking.value!;
+  try {
+    await api(`/devices/${p.device.id}/staff`, { method: 'PATCH', body: { staffIds: p.all ? null : [...p.ids] } });
+    toast.ok(`Karyawan di ${p.device.name} disimpan`);
+    picking.value = null;
+    await load();
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
+const roleLabel = (r: string) => (r === 'KITCHEN' ? 'Dapur' : 'Kasir');
+
 async function load() {
   try {
+    api<Staff[]>('/accounts').then((r) => (staff.value = r)).catch(() => {});
     const r = await api<{ devices: Device[]; addresses: { name: string; address: string }[] }>('/devices');
     devices.value = r.devices;
     addresses.value = r.addresses;
@@ -121,9 +153,11 @@ const statusColor = { ACTIVE: 'var(--success)', WAITING: 'var(--warn)', EXPIRED:
             <template v-else-if="d.status === 'WAITING'">Link berlaku sampai {{ since(d.codeExpiresAt) }}</template>
             <template v-else>Buat link baru untuk mendaftarkan perangkat ini</template>
           </div>
+          <div style="font-size: 13px; margin-top: 2px"><span style="color: var(--muted)">Tampil di layar PIN:</span> <b>{{ staffSummary(d) }}</b></div>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
           <button v-if="d.status === 'WAITING' && d.code" class="btn" @click="show(d.name, d.code, d.codeExpiresAt)"><Icon name="link" :size="18" />Lihat link</button>
+          <button class="btn" @click="pickStaff(d)"><Icon name="staff" :size="18" />Karyawan</button>
           <button class="btn" @click="relink(d)"><Icon name="refresh" :size="18" />Link baru</button>
           <button class="btn btn-danger" @click="revoke(d)">Cabut</button>
         </div>
@@ -132,6 +166,30 @@ const statusColor = { ACTIVE: 'var(--success)', WAITING: 'var(--warn)', EXPIRED:
     </section>
     <p style="margin: 0; font-size: 13px; color: var(--muted)">Perangkat tempat pemilik masuk dengan email otomatis terdaftar. Mencabut perangkat membuat perangkat itu kembali ke layar "belum terdaftar".</p>
   </div>
+
+  <Sheet v-if="picking" :title="'Karyawan di ' + picking.device.name" subtitle="Siapa saja yang tampil di layar PIN perangkat ini" :width="460" @close="picking = null">
+    <div style="display: flex; flex-direction: column; gap: 10px">
+      <label style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 12px; border: 2px solid var(--border); font-weight: 600">
+        <input v-model="picking.all" type="checkbox" style="width: 20px; height: 20px" />
+        Semua karyawan outlet (termasuk karyawan baru nanti)
+      </label>
+      <template v-if="!picking.all">
+        <label v-for="x in pinStaff" :key="x.id" style="display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--border)">
+          <input type="checkbox" :checked="picking.ids.has(x.id)" style="width: 20px; height: 20px" @change="toggleStaff(x.id)" />
+          <span style="flex: 1; font-weight: 600">{{ x.name }}</span>
+          <span style="font-size: 13px; color: var(--muted)">{{ roleLabel(x.role) }}</span>
+        </label>
+        <p v-if="!picking.ids.size" style="margin: 0; font-size: 13px; color: var(--warn); font-weight: 600">Tidak ada yang dipilih: layar PIN kosong dan hanya pemilik yang bisa masuk (dengan email).</p>
+      </template>
+      <p style="margin: 0; font-size: 13px; color: var(--muted)">Karyawan yang tidak dipilih juga tidak bisa masuk di perangkat ini walau tahu PIN-nya.</p>
+    </div>
+    <template #footer>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+        <button class="btn" @click="picking = null">Batal</button>
+        <button class="btn btn-primary" @click="saveStaff">Simpan</button>
+      </div>
+    </template>
+  </Sheet>
 
   <Sheet v-if="shown" :title="'Link aktivasi ' + shown.name" :width="440" @close="shown = null">
     <div style="display: flex; flex-direction: column; gap: 14px; align-items: center; text-align: center">

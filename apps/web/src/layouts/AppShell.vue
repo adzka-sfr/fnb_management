@@ -9,6 +9,8 @@ import { useSession } from '../stores/session';
 import { useCart } from '../stores/cart';
 import { useNotif } from '../stores/notif';
 import { useToast } from '../stores/toast';
+import { api } from '../lib/api';
+import { connectRealtime, disconnectRealtime, live, useLive } from '../lib/realtime';
 
 const s = useSession();
 const cart = useCart();
@@ -63,23 +65,33 @@ const moreOn = computed(() => showMore.value || !s.me!.bottom.includes(current.v
 // Notifikasi: pesanan belum dibayar hari ini + akun terkunci (pemilik). Diperbarui langsung setelah transaksi.
 const notif = useNotif();
 const toast = useToast();
-const showBell = computed(() => s.canOpen('orders') || s.canOpen('accounts'));
-const notifCount = computed(() => notif.openOrders.length + notif.lockedStaff.length);
+const showBell = computed(() => s.canOpen('orders') || s.canOpen('accounts') || s.canOpen('pos') || s.canOpen('ingredients'));
+const notifCount = computed(() => notif.openOrders.length + notif.lockedStaff.length + notif.readyOrders.length + notif.lowIngredients.length);
 watch(() => route.fullPath, () => showBell.value && notif.refresh(), { immediate: true });
-const notifTimer = setInterval(() => showBell.value && notif.refresh(), 20000);
-onBeforeUnmount(() => clearInterval(notifTimer));
+// realtime: lonceng diperbarui begitu ada kabar dari perangkat lain; polling 20 dtk sebagai cadangan
+connectRealtime();
+useLive(['notif', 'orders', 'ingredients'], () => showBell.value && notif.refresh());
+async function markServed(id: string) {
+  try {
+    await api(`/orders/${id}/served`, { body: {} });
+    notif.refresh();
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
 const minsLeft = (iso: string) => Math.max(1, Math.ceil((new Date(iso).getTime() - Date.now()) / 60000));
 
 function logout() {
+  disconnectRealtime();
   cart.clear();
   notif.clear();
   s.logout();
   router.replace({ name: 'login' });
 }
 
-// Keluar otomatis bila perangkat tidak dipakai (diatur pemilik di Profil & keamanan). Akun dapur tidak ikut,
-// karena layar dapur memang dibiarkan menyala tanpa disentuh.
-const idleMs = computed(() => (s.me?.user.role === 'KITCHEN' ? 0 : (s.me?.security?.idleMinutes ?? 0) * 60000));
+// Keluar otomatis bila perangkat tidak dipakai. Menitnya diatur pemilik di Pengaturan > Keamanan,
+// per peran (pemilik/kasir/dapur) atau khusus per akun; 0 = tidak pernah.
+const idleMs = computed(() => (s.me?.security?.idleMinutes ?? 0) * 60000);
 let lastActive = Date.now();
 const idleWarn = ref(0); // detik tersisa sebelum keluar; 0 = tidak tampil
 const markActive = () => {
@@ -153,7 +165,20 @@ onBeforeUnmount(() => {
             <span v-if="notifCount" class="num" style="position: absolute; top: -6px; right: -6px; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; background: var(--danger); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center">{{ notifCount }}</span>
           </button>
           <div v-if="showNotif" role="dialog" aria-label="Notifikasi" style="position: absolute; top: 52px; right: 0; z-index: 45; width: 340px; max-width: calc(100vw - 32px); max-height: 70vh; overflow-y: auto; background: var(--surface); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18)">
-            <div style="padding: 14px 16px; border-bottom: 1px solid var(--border); font-weight: 700">Notifikasi</div>
+            <div style="padding: 14px 16px; border-bottom: 1px solid var(--border); font-weight: 700; display: flex; align-items: center; justify-content: space-between; gap: 8px">
+              Notifikasi
+              <span :title="live ? 'Tersambung langsung: kabar dari perangkat lain muncul seketika' : 'Mencoba menyambung; sementara diperbarui tiap 20 detik'" style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted)">
+                <span :style="{ width: '8px', height: '8px', borderRadius: '999px', background: live ? 'var(--success)' : 'var(--warn)' }" />{{ live ? 'Langsung' : 'Menyambung…' }}
+              </span>
+            </div>
+            <div v-for="o in notif.readyOrders" :key="o.id" style="display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--success) 8%, var(--surface))">
+              <span style="width: 10px; height: 10px; border-radius: 999px; flex: none; background: var(--success)" />
+              <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0">
+                <span style="font-weight: 600; font-size: 14px">{{ o.no }} siap diantar</span>
+                <span class="num" style="font-size: 13px; color: var(--muted)">{{ o.type === 'DINE_IN' ? 'Meja ' + o.tableNo : 'Take away' }} · selesai {{ clock(new Date(o.kitchenDoneAt)) }}</span>
+              </span>
+              <button class="btn" style="min-height: 36px; padding: 0 12px; font-size: 13px" @click="markServed(o.id)">Sudah diantar</button>
+            </div>
             <button v-for="l in notif.lockedStaff" :key="l.id" style="width: 100%; text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent" @click="go('accounts')">
               <span style="width: 10px; height: 10px; border-radius: 999px; margin-top: 6px; flex: none; background: var(--danger)" />
               <span style="display: flex; flex-direction: column; gap: 2px">
@@ -168,7 +193,14 @@ onBeforeUnmount(() => {
                 <span class="num" style="font-size: 13px; color: var(--muted)">{{ o.type === 'DINE_IN' ? 'Meja ' + o.tableNo : 'Take away' }} · {{ rp(o.total) }}</span>
               </span>
             </button>
-            <div v-if="!notifCount" style="padding: 16px; font-size: 14px; color: var(--muted)">Belum ada notifikasi. Pesanan yang belum dibayar akan muncul di sini.</div>
+            <button v-for="i in notif.lowIngredients" :key="i.id" style="width: 100%; text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: transparent" @click="go('ingredients')">
+              <span :style="{ width: '10px', height: '10px', borderRadius: '999px', marginTop: '6px', flex: 'none', background: i.stock <= 0 ? 'var(--danger)' : 'var(--warn)' }" />
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-weight: 600; font-size: 14px">{{ i.name }} {{ i.stock <= 0 ? 'habis' : 'menipis' }}</span>
+                <span class="num" style="font-size: 13px; color: var(--muted)">Sisa {{ i.stock }} {{ i.unit }}<template v-if="i.lowStockAt != null"> · batas {{ i.lowStockAt }}</template></span>
+              </span>
+            </button>
+            <div v-if="!notifCount" style="padding: 16px; font-size: 14px; color: var(--muted)">Belum ada notifikasi. Pesanan belum dibayar, pesanan siap diantar, dan bahan yang menipis akan muncul di sini.</div>
           </div>
         </div>
         <button class="icon-btn hov press" aria-label="Keluar" @click="logout"><Icon name="logout" /></button>

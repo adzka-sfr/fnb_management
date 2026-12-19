@@ -1,13 +1,17 @@
 import { Body, Controller, Delete, Get, NotFoundException, Param, Patch, Post } from '@nestjs/common';
-import { IsString, Length } from 'class-validator';
+import { IsArray, IsOptional, IsString, Length } from 'class-validator';
 import { randomBytes } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { PrismaService } from '../prisma/prisma.service';
+import { Prisma } from '../generated/prisma/client';
 import { CurrentUser, Menu, Roles } from '../common/auth-user';
 import type { AuthUser } from '../common/auth-user';
 
 class DeviceDto {
   @IsString() @Length(1, 60) name: string;
+}
+class DeviceStaffDto {
+  @IsOptional() @IsArray() @IsString({ each: true }) staffIds: string[] | null;
 }
 
 const LINK_HOURS = 24;
@@ -45,6 +49,7 @@ export class DevicesController {
         activatedAt: d.activatedAt,
         lastSeenAt: d.lastSeenAt,
         userAgent: d.userAgent,
+        staffIds: Array.isArray(d.staffIds) ? d.staffIds : null,
         createdAt: d.createdAt,
       })),
     };
@@ -66,6 +71,19 @@ export class DevicesController {
     const d = await this.prisma.device.findFirst({ where: { id, outletId: u.oid!, revokedAt: null } });
     if (!d) throw new NotFoundException('Perangkat tidak ditemukan');
     return d;
+  }
+
+  /** Pilih karyawan yang tampil di layar PIN perangkat ini. null = semua karyawan outlet. */
+  @Patch(':id/staff') @Menu('devices')
+  async staff(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: DeviceStaffDto) {
+    await this.one(u, id);
+    let ids: string[] | null = null;
+    if (dto.staffIds) {
+      const valid = await this.prisma.user.findMany({ where: { tenantId: u.tid!, id: { in: dto.staffIds }, role: { in: ['CASHIER', 'KITCHEN'] } }, select: { id: true } });
+      ids = valid.map((v) => v.id);
+    }
+    await this.prisma.device.update({ where: { id }, data: { staffIds: ids ?? Prisma.DbNull } });
+    return { ok: true, staffIds: ids };
   }
 
   @Patch(':id') @Menu('devices')

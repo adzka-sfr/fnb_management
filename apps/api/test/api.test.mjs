@@ -222,13 +222,13 @@ test('Signature dan pindah kategori untuk banyak menu sekaligus, grup opsi massa
   await call(`/catalog/modifier-groups/${ice.id}/products`, { token: owner, method: 'PUT', body: { productIds: before } });
 });
 
-test('akun dapur hanya melihat Dapur dan Stok, lalu menandai pesanan selesai', async () => {
+test('akun dapur hanya melihat Dapur, Stok, Bahan baku, lalu menandai pesanan selesai dan diantar', async () => {
   const bayu = staff.find((s) => s.role === 'KITCHEN');
   const p = await call('/auth/pin', { device, body: { userId: bayu.id, pin: '2468' } });
   assert.equal(p.status, 200);
   const dapur = p.data.token;
   const me = await call('/auth/me', { token: dapur });
-  assert.deepEqual(me.data.nav.flatMap((n) => (n.kids ? n.kids : [n])).map((n) => n.id), ['kitchen', 'stock']);
+  assert.deepEqual(me.data.nav.flatMap((n) => (n.kids ? n.kids : [n])).map((n) => n.id), ['kitchen', 'stock', 'ingredients']);
   assert.equal((await call('/orders', { token: dapur })).status, 403);
   const k = await call('/orders/kitchen', { token: dapur });
   assert.equal(k.status, 200);
@@ -237,8 +237,20 @@ test('akun dapur hanya melihat Dapur dan Stok, lalu menandai pesanan selesai', a
   const d = await call(`/orders/${first.id}/kitchen-done`, { token: dapur, body: {} });
   assert.ok(d.data.kitchenDoneAt);
   const k2 = await call('/orders/kitchen', { token: dapur });
-  assert.ok(k2.data.done.some((o) => o.id === first.id));
+  assert.ok(k2.data.ready.some((o) => o.id === first.id), 'pindah ke Siap diantar');
+  assert.ok(k2.data.settings.warnMinutes > 0);
+  const notif = await call('/notifications', { token: kasir });
+  assert.ok(notif.data.readyOrders.some((o) => o.id === first.id), 'kasir/pelayan diberi tahu');
+  const sv = await call(`/orders/${first.id}/served`, { token: kasir, body: {} });
+  assert.ok(sv.data.servedAt);
+  const k3 = await call('/orders/kitchen', { token: dapur });
+  assert.ok(!k3.data.ready.some((o) => o.id === first.id) && k3.data.served.some((o) => o.id === first.id));
   await call(`/orders/${first.id}/kitchen-undo`, { token: dapur, body: {} });
+  // batas waktu kartu dapur diatur pemilik
+  assert.equal((await call('/settings/kitchen', { token: owner, method: 'PUT', body: { warnMinutes: 20, dangerMinutes: 10 } })).status, 400);
+  assert.equal((await call('/settings/kitchen', { token: owner, method: 'PUT', body: { warnMinutes: 7, dangerMinutes: 15 } })).data.warnMinutes, 7);
+  assert.equal((await call('/orders/kitchen', { token: dapur })).data.settings.dangerMinutes, 15);
+  await call('/settings/kitchen', { token: owner, method: 'PUT', body: { warnMinutes: 10, dangerMinutes: 20 } });
 });
 
 test('desain struk dan profil keamanan pemilik', async () => {
@@ -250,9 +262,18 @@ test('desain struk dan profil keamanan pemilik', async () => {
   assert.equal(me.data.receipt.headerNote, 'IG @kopisenja');
   await call('/settings/receipt', { token: owner, method: 'PUT', body: r.data });
   const prof = await call('/settings/profile', { token: owner });
-  await call('/settings/profile', { token: owner, method: 'PUT', body: { name: prof.data.name, idleMinutes: 5 } });
-  assert.equal((await call('/auth/me', { token: kasir })).data.security.idleMinutes, 5);
-  await call('/settings/profile', { token: owner, method: 'PUT', body: { name: prof.data.name, idleMinutes: prof.data.idleMinutes } });
+  assert.equal(prof.data.idleMinutes, undefined, 'profil tidak lagi berisi pengaturan keamanan');
+  assert.equal((await call('/settings/security', { token: kasir })).status, 403);
+  const sec = (await call('/settings/security', { token: owner })).data;
+  const rina = sec.accounts.find((a) => a.name.startsWith('Rina'));
+  const base = { owner: sec.owner, cashier: sec.cashier, kitchen: sec.kitchen };
+  await call('/settings/security', { token: owner, method: 'PUT', body: { owner: 45, cashier: 5, kitchen: 0 } });
+  assert.equal((await call('/auth/me', { token: kasir })).data.security.idleMinutes, 5, 'ikut peran kasir');
+  assert.equal((await call('/auth/me', { token: owner })).data.security.idleMinutes, 45, 'ikut peran pemilik');
+  await call('/settings/security', { token: owner, method: 'PUT', body: { ...base, overrides: { [rina.id]: 90 } } });
+  assert.equal((await call('/auth/me', { token: kasir })).data.security.idleMinutes, 90, 'pengaturan khusus akun menang');
+  await call('/settings/security', { token: owner, method: 'PUT', body: { ...base, overrides: { [rina.id]: null } } });
+  assert.equal((await call('/auth/me', { token: kasir })).data.security.idleMinutes, base.cashier);
   assert.equal((await call('/settings/profile/password', { token: owner, method: 'PUT', body: { current: 'salah', next: 'abcdefgh1' } })).status, 401);
 });
 
@@ -277,10 +298,75 @@ test('pemilik mengelola meja dan kasir hanya bisa memakai meja dari daftar', asy
   assert.equal(ok.status, 201);
   const after = (await call('/tables', { token: kasir })).data.find((x) => x.name === 'VIP1');
   assert.equal(after.openOrders, 1, 'meja terisi terlihat');
+  assert.equal((await call(`/tables/${t.data.id}/release`, { token: kasir, body: {} })).status, 400, 'belum dibayar tidak bisa dikosongkan');
   await call(`/orders/${ok.data.id}/cancel`, { token: kasir, body: { reason: 'tes meja' } });
+
+  // bayar langsung: meja tetap terisi sampai dikosongkan
+  const paid = await call('/orders', { token: kasir, body: { type: 'DINE_IN', tableNo: 'VIP1', items: [{ productId: esp.id, qty: 1 }], payment: { method: 'CASH', received: 100000 } } });
+  assert.equal(paid.status, 201, JSON.stringify(paid.data));
+  assert.equal(paid.data.tableNo, 'VIP1');
+  const occ = (await call('/tables', { token: kasir })).data.find((x) => x.name === 'VIP1');
+  assert.ok(occ.occupied && occ.paidOrders === 1 && occ.openOrders === 0, 'meja lunas tetap terisi');
+  assert.equal((await call(`/tables/${t.data.id}/release`, { token: kasir, body: {} })).data.released, 1);
+  assert.equal((await call('/tables', { token: kasir })).data.find((x) => x.name === 'VIP1').occupied, false);
+  await call(`/orders/${paid.data.id}/cancel`, { token: owner, body: { reason: 'tes meja' } });
+
+  // denah: posisi meja + benda di area
+  const lay = await call('/tables/layout', { token: owner, method: 'PUT', body: { area: 'Lantai 2', tables: [{ id: t.data.id, x: 100, y: 80, w: 120, h: 80, shape: 'round', rotation: 45, seats: 6 }], objects: [{ type: 'wall', x: 0, y: 0, w: 600, h: 10, rotation: 0 }, { type: 'door', x: 280, y: 0, w: 60, h: 10, rotation: 0, label: 'Pintu' }] } });
+  assert.equal(lay.status, 200, JSON.stringify(lay.data));
+  assert.equal((await call('/tables/layout', { token: kasir, method: 'PUT', body: { area: 'x', tables: [], objects: [] } })).status, 403);
+  const placed = (await call('/tables', { token: kasir })).data.find((x) => x.name === 'VIP1');
+  assert.deepEqual([placed.x, placed.shape, placed.rotation], [100, 'round', 45]);
+  const floor = (await call('/tables/floor', { token: kasir })).data.filter((o) => o.area === 'Lantai 2');
+  assert.equal(floor.length, 2);
+  await call('/tables/layout', { token: owner, method: 'PUT', body: { area: 'Lantai 2', tables: [], objects: [] } });
 
   await call(`/tables/${t.data.id}`, { token: owner, method: 'PATCH', body: { active: false } });
   assert.equal((await call('/orders', { token: kasir, body: { type: 'DINE_IN', tableNo: 'VIP1', items: [{ productId: esp.id, qty: 1 }] } })).status, 400, 'meja nonaktif ditolak');
   const extra = (await call('/tables', { token: owner })).data.filter((x) => x.name === 'VIP1' || x.name.startsWith('T'));
   for (const x of extra) assert.equal((await call(`/tables/${x.id}`, { token: owner, method: 'DELETE' })).status, 200);
+});
+
+test('perangkat hanya menampilkan karyawan yang dipilih pemilik', async () => {
+  const devs = (await call('/devices', { token: owner })).data.devices;
+  const me = (await call('/auth/device', { device })).data.device;
+  const rina = staff.find((s) => s.name.startsWith('Rina'));
+  const dimas = staff.find((s) => s.name.startsWith('Dimas'));
+  assert.ok(devs.some((d) => d.id === me.id));
+  const r = await call(`/devices/${me.id}/staff`, { token: owner, method: 'PATCH', body: { staffIds: [rina.id] } });
+  assert.deepEqual(r.data.staffIds, [rina.id]);
+  const info = (await call('/auth/device', { device })).data;
+  assert.deepEqual(info.staff.map((s) => s.id), [rina.id]);
+  assert.equal((await call('/auth/pin', { device, body: { userId: dimas.id, pin: '5678' } })).status, 403, 'karyawan lain ditolak di perangkat ini');
+  await call(`/devices/${me.id}/staff`, { token: owner, method: 'PATCH', body: { staffIds: null } });
+  assert.ok((await call('/auth/device', { device })).data.staff.length > 1);
+});
+
+test('bahan baku: masuk, pakai, penyesuaian, dan peringatan menipis', async () => {
+  const name = 'Tes bahan ' + Date.now();
+  assert.equal((await call('/ingredients', { token: kasir, body: { name, unit: 'kg' } })).status, 403, 'kasir tidak membuat bahan');
+  const c = await call('/ingredients', { token: owner, body: { name, unit: 'kg', stock: 10, lowStockAt: 3 } });
+  assert.equal(c.status, 201, JSON.stringify(c.data));
+  const id = c.data.id;
+  const out = await call(`/ingredients/${id}/moves`, { token: kasir, body: { type: 'OUT', qty: 2.5, note: 'masak nasi' } });
+  assert.equal(out.data.ingredient.stock, 7.5);
+  assert.equal((await call(`/ingredients/${id}/moves`, { token: kasir, body: { type: 'WASTE', qty: 100 } })).status, 400, 'tidak bisa melebihi stok');
+  const adj = await call(`/ingredients/${id}/moves`, { token: kasir, body: { type: 'ADJUST', qty: 2 } });
+  assert.equal(adj.data.move.qty, -5.5);
+  assert.equal(adj.data.ingredient.status, 'LOW');
+  const n = await call('/notifications', { token: owner });
+  assert.ok(n.data.lowIngredients.some((i) => i.id === id));
+  await call(`/ingredients/${id}/moves`, { token: kasir, body: { type: 'IN', qty: 5 } });
+  const moves = (await call(`/ingredients/${id}/moves`, { token: kasir })).data;
+  assert.deepEqual(moves.map((m) => m.type), ['IN', 'ADJUST', 'OUT', 'ADJUST']);
+  assert.equal((await call(`/ingredients/${id}`, { token: owner, method: 'DELETE' })).status, 200);
+});
+
+test('batas stok menipis per menu', async () => {
+  const cat = (await call('/catalog', { token: owner })).data;
+  const p = cat.products.find((x) => x.stock !== null);
+  const r = await call('/catalog/stock', { token: owner, method: 'PATCH', body: { items: [{ id: p.id, lowStockAt: 12 }] } });
+  assert.equal(r.data.items.find((x) => x.id === p.id).lowStockAt, 12);
+  assert.equal(r.data.items.find((x) => x.id === p.id).stock, p.stock, 'stok tidak berubah');
+  await call('/catalog/stock', { token: owner, method: 'PATCH', body: { items: [{ id: p.id, lowStockAt: null }] } });
 });

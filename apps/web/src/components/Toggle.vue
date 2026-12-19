@@ -4,6 +4,7 @@ const emit = defineEmits<{ 'update:modelValue': [boolean] }>();
 </script>
 <template>
   <button
+    type="button"
     role="switch"
     :aria-checked="modelValue"
     :aria-label="label"

@@ -1,8 +1,9 @@
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { BadRequestException, Body, Controller, Delete, Get, Post, Put, UnauthorizedException, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as bcrypt from 'bcryptjs';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Length, Matches, Max, Min, IsArray, IsObject } from 'class-validator';
-import { SettingsService, normalizeTheme, normalizeReceipt, normalizeSecurity } from './settings.service';
+import { SettingsService, normalizeTheme, normalizeReceipt, normalizeSecurity, normalizeKitchen } from './settings.service';
 import { imageUpload } from '../common/upload';
 import { AccessService } from '../access/access.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -52,7 +53,19 @@ class ReceiptDto {
 
 class ProfileDto {
   @IsString() @Length(1, 120) name: string;
-  @IsInt() @Min(0) @Max(480) idleMinutes: number;
+}
+
+class SecurityDto {
+  @IsInt() @Min(0) @Max(720) owner: number;
+  @IsInt() @Min(0) @Max(720) cashier: number;
+  @IsInt() @Min(0) @Max(720) kitchen: number;
+  /** pengaturan khusus per akun: userId -> menit, atau null untuk ikut peran */
+  @IsOptional() @IsObject() overrides?: Record<string, number | null>;
+}
+
+class KitchenDto {
+  @IsInt() @Min(1) @Max(240) warnMinutes: number;
+  @IsInt() @Min(1) @Max(480) dangerMinutes: number;
 }
 
 class PasswordDto {
@@ -63,7 +76,7 @@ class PasswordDto {
 @Controller('settings')
 @Roles('OWNER')
 export class SettingsController {
-  constructor(private settings: SettingsService, private access: AccessService, private prisma: PrismaService) {}
+  constructor(private settings: SettingsService, private access: AccessService, private prisma: PrismaService, private rt: RealtimeGateway) {}
 
   @Put('theme')
   @Menu('theme')
@@ -161,22 +174,64 @@ export class SettingsController {
     return design;
   }
 
-  // ===== Profil pemilik dan keamanan =====
+  // ===== Profil pemilik (data diri sendiri) =====
   @Get('profile')
   @Menu('profile')
   async getProfile(@CurrentUser() u: AuthUser) {
     const user = await this.prisma.user.findUniqueOrThrow({ where: { id: u.sub } });
-    const security = await this.settings.getSecurity(u.tid!);
-    return { name: user.name, email: user.email, idleMinutes: security.idleMinutes };
+    return { name: user.name, email: user.email };
   }
 
   @Put('profile')
   @Menu('profile')
   async putProfile(@CurrentUser() u: AuthUser, @Body() dto: ProfileDto) {
     await this.prisma.user.update({ where: { id: u.sub }, data: { name: dto.name.trim() } });
-    const security = normalizeSecurity({ idleMinutes: dto.idleMinutes });
-    await this.settings.set(u.tid!, 'security', security);
     return this.getProfile(u);
+  }
+
+  // ===== Keamanan outlet: keluar otomatis per peran dan per akun =====
+  @Get('security')
+  @Menu('security')
+  async getSecurity(@CurrentUser() u: AuthUser) {
+    const [security, users] = await Promise.all([
+      this.settings.getSecurity(u.tid!),
+      this.prisma.user.findMany({
+        where: { tenantId: u.tid!, active: true, role: { in: ['OWNER', 'CASHIER', 'KITCHEN'] } },
+        orderBy: [{ role: 'asc' }, { name: 'asc' }],
+        select: { id: true, name: true, role: true, idleMinutes: true },
+      }),
+    ]);
+    return { ...security, accounts: users };
+  }
+
+  @Put('security')
+  @Menu('security')
+  async putSecurity(@CurrentUser() u: AuthUser, @Body() dto: SecurityDto) {
+    await this.settings.set(u.tid!, 'security', normalizeSecurity(dto));
+    const entries = Object.entries(dto.overrides ?? {});
+    if (entries.length) {
+      const ids = new Set((await this.prisma.user.findMany({ where: { tenantId: u.tid!, id: { in: entries.map(([id]) => id) } }, select: { id: true } })).map((x) => x.id));
+      await this.prisma.$transaction(
+        entries
+          .filter(([id]) => ids.has(id))
+          .map(([id, v]) => {
+            const n = v == null || v === ('' as unknown) ? null : Math.min(720, Math.max(0, Math.round(Number(v))));
+            return this.prisma.user.update({ where: { id }, data: { idleMinutes: Number.isFinite(n) ? n : null } });
+          }),
+      );
+    }
+    return this.getSecurity(u);
+  }
+
+  // ===== Dapur: batas waktu kartu kuning dan merah =====
+  @Put('kitchen')
+  @Menu('kitchen')
+  async putKitchen(@CurrentUser() u: AuthUser, @Body() dto: KitchenDto) {
+    if (dto.dangerMinutes <= dto.warnMinutes) throw new BadRequestException('Batas merah harus lebih lama dari batas kuning');
+    const k = normalizeKitchen(dto);
+    await this.settings.set(u.tid!, 'kitchen', k);
+    this.rt.emit(u.oid, 'kitchen-settings');
+    return k;
   }
 
   @Put('profile/password')

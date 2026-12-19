@@ -1,3 +1,4 @@
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { IsBoolean, IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
 import * as bcrypt from 'bcryptjs';
@@ -22,7 +23,7 @@ class AccountPatchDto {
 @Controller('accounts')
 @Roles('OWNER')
 export class AccountsController {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private rt: RealtimeGateway) {}
 
   private async staff(u: AuthUser, id: string) {
     const s = await this.prisma.user.findFirst({ where: { id, tenantId: u.tid!, role: { in: ['CASHIER', 'KITCHEN'] } } });
@@ -80,6 +81,7 @@ export class AccountsController {
   async unlock(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     await this.staff(u, id);
     await this.prisma.user.update({ where: { id }, data: { failedPinCount: 0, pinLockedUntil: null } });
+    this.rt.emit(u.oid, 'notif');
     return { ok: true };
   }
 }

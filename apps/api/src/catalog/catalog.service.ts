@@ -47,6 +47,7 @@ export class CatalogService {
         isSignature: p.isSignature,
         soldOut: p.soldOut,
         stock: p.stock,
+        lowStockAt: p.lowStockAt,
         sortOrder: p.sortOrder,
         groupIds: p.modifierGroups.map((g) => g.groupId),
       })),
@@ -99,14 +100,14 @@ export class CatalogService {
     return { ok: true };
   }
 
-  async createProduct(tenantId: string, data: { categoryId: string; name: string; price: number; isSignature?: boolean; soldOut?: boolean; stock?: number | null }) {
+  async createProduct(tenantId: string, data: { categoryId: string; name: string; price: number; isSignature?: boolean; soldOut?: boolean; stock?: number | null; lowStockAt?: number | null }) {
     await this.category(tenantId, data.categoryId);
     const max = await this.prisma.product.aggregate({ where: { tenantId, categoryId: data.categoryId }, _max: { sortOrder: true } });
     return this.prisma.product.create({
-      data: { tenantId, categoryId: data.categoryId, name: data.name.trim(), price: data.price, isSignature: !!data.isSignature, soldOut: !!data.soldOut, stock: data.stock ?? null, sortOrder: (max._max.sortOrder ?? 0) + 1 },
+      data: { tenantId, categoryId: data.categoryId, name: data.name.trim(), price: data.price, isSignature: !!data.isSignature, soldOut: !!data.soldOut, stock: data.stock ?? null, lowStockAt: data.lowStockAt ?? null, sortOrder: (max._max.sortOrder ?? 0) + 1 },
     });
   }
-  async updateProduct(tenantId: string, id: string, data: { categoryId?: string; name?: string; price?: number; isSignature?: boolean; soldOut?: boolean; stock?: number | null }) {
+  async updateProduct(tenantId: string, id: string, data: { categoryId?: string; name?: string; price?: number; isSignature?: boolean; soldOut?: boolean; stock?: number | null; lowStockAt?: number | null }) {
     await this.product(tenantId, id);
     if (data.categoryId) await this.category(tenantId, data.categoryId);
     return this.prisma.product.update({ where: { id }, data: { ...data, name: data.name?.trim() } });
@@ -121,18 +122,21 @@ export class CatalogService {
     const res = await this.prisma.product.updateMany({ where: { tenantId, deletedAt: null, id: { in: data.ids } }, data: patch });
     return { ok: true, count: res.count };
   }
-  async setStock(tenantId: string, items: { id: string; stock?: number | null; delta?: number }[]) {
+  async setStock(tenantId: string, items: { id: string; stock?: number | null; delta?: number; lowStockAt?: number | null }[]) {
     const ids = items.map((i) => i.id);
     const owned = new Set((await this.prisma.product.findMany({ where: { tenantId, deletedAt: null, id: { in: ids } }, select: { id: true } })).map((p) => p.id));
     const ops = items.filter((i) => owned.has(i.id)).map((i) => {
+      if (i.stock === undefined && i.delta === undefined) {
+        return this.prisma.product.update({ where: { id: i.id }, data: { lowStockAt: i.lowStockAt ?? null } });
+      }
       if (i.delta !== undefined && i.stock === undefined) {
         // tambah/kurangi; stok tidak pernah di bawah 0
         return this.prisma.$executeRaw`UPDATE Product SET stock = GREATEST(0, COALESCE(stock, 0) + ${i.delta}) WHERE id = ${i.id}`;
       }
-      return this.prisma.product.update({ where: { id: i.id }, data: { stock: i.stock ?? null } });
+      return this.prisma.product.update({ where: { id: i.id }, data: { stock: i.stock ?? null, ...(i.lowStockAt !== undefined ? { lowStockAt: i.lowStockAt } : {}) } });
     });
     await this.prisma.$transaction(ops);
-    const rows = await this.prisma.product.findMany({ where: { id: { in: [...owned] } }, select: { id: true, stock: true } });
+    const rows = await this.prisma.product.findMany({ where: { id: { in: [...owned] } }, select: { id: true, stock: true, lowStockAt: true } });
     return { ok: true, items: rows };
   }
   async setGroupProducts(tenantId: string, groupId: string, productIds: string[]) {

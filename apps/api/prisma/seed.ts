@@ -103,7 +103,7 @@ async function main() {
   const existing = await prisma.tenant.findUnique({ where: { slug: 'kopi-senja' } });
   if (existing) {
     await upgradeExisting(existing.id);
-    console.log('Data contoh Kopi Senja sudah ada, hanya dilengkapi (akun dapur, stok contoh).');
+    console.log('Data contoh Kopi Senja sudah ada, hanya dilengkapi (akun dapur, stok, meja, bahan baku contoh).');
     return;
   }
   const tenant = await prisma.tenant.create({ data: { name: 'Kopi Senja', slug: 'kopi-senja', planId: plan.id } });
@@ -119,6 +119,7 @@ async function main() {
   const rina = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Rina Putri', pinHash: await pin('1234'), role: 'CASHIER' } });
   const dimas = await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Dimas Arya', pinHash: await pin('5678'), role: 'CASHIER' } });
   await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Bayu Dapur', pinHash: await pin('2468'), role: 'KITCHEN' } });
+  await seedIngredients(outlet.id, tenant.id);
 
   const catId: Record<string, string> = {};
   for (const [i, [k, name, icon]] of CATS.entries()) {
@@ -213,9 +214,37 @@ async function seedTables(outletId: string) {
   });
 }
 
+/** Bahan baku contoh. Dilewati kalau outlet sudah punya bahan. */
+async function seedIngredients(outletId: string, tenantId: string) {
+  if (await prisma.ingredient.count({ where: { outletId } })) return;
+  const owner = await prisma.user.findFirst({ where: { tenantId, role: 'OWNER' } });
+  const list: [string, string, number, number][] = [
+    ['Gas LPG 3 kg', 'tabung', 3, 1],
+    ['Beras', 'kg', 20, 5],
+    ['Es batu', 'kg', 8, 5],
+    ['Gula pasir', 'kg', 4, 2],
+    ['Biji kopi', 'kg', 1.5, 1],
+    ['Susu UHT', 'liter', 12, 4],
+    ['Minyak goreng', 'liter', 2, 3],
+  ];
+  for (const [name, unit, stock, low] of list) {
+    await prisma.ingredient.create({
+      data: {
+        outletId,
+        name,
+        unit,
+        stock,
+        lowStockAt: low,
+        moves: owner ? { create: { type: 'ADJUST', qty: stock, stockAfter: stock, note: 'Stok awal (data contoh)', userId: owner.id, userName: owner.name } } : undefined,
+      },
+    });
+  }
+}
+
 async function upgradeExisting(tenantId: string) {
   const outlet = await prisma.outlet.findFirst({ where: { tenantId }, orderBy: { createdAt: 'asc' } });
   if (outlet) await seedTables(outlet.id);
+  if (outlet) await seedIngredients(outlet.id, tenantId);
   if (!(await prisma.user.findFirst({ where: { tenantId, role: 'KITCHEN' } }))) {
     await prisma.user.create({ data: { tenantId, outletId: outlet?.id, name: 'Bayu Dapur', pinHash: await bcrypt.hash('2468', 10), role: 'KITCHEN' } });
   }

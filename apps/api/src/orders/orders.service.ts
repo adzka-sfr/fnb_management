@@ -1,5 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
+import { SettingsService } from '../settings/settings.service';
 import { calcTotals } from '../common/pricing';
 import { dayRange, localDate } from '../common/time';
 import type { AuthUser } from '../common/auth-user';
@@ -45,6 +47,8 @@ function present(o: OrderFull) {
     cancelledAt: o.cancelledAt,
     cancelReason: o.cancelReason,
     kitchenDoneAt: o.kitchenDoneAt,
+    servedAt: o.servedAt,
+    tableReleasedAt: o.tableReleasedAt,
     cashier: o.cashier.name,
     outlet: o.outlet,
     payment: pay ? { method: pay.method, received: pay.received, change: pay.change } : null,
@@ -65,7 +69,7 @@ function present(o: OrderFull) {
 
 @Injectable()
 export class OrdersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private prisma: PrismaService, private rt: RealtimeGateway, private settings: SettingsService) {}
 
   /** Hitung ulang semua harga di server dari data menu; harga dari perangkat tidak dipercaya. */
   private async buildItems(tenantId: string, items: ItemInput[]) {
@@ -167,6 +171,7 @@ export class OrdersService {
             include: orderInclude,
           });
         });
+        this.rt.emit(outlet.id, 'orders', 'tables', 'notif', ...(lines.some((l) => l.tracked) ? (['stock'] as const) : []));
         return present(order);
       } catch (e) {
         // nomor transaksi bentrok karena dua kasir bersamaan: coba nomor berikutnya
@@ -216,6 +221,7 @@ export class OrdersService {
     if (o.status !== 'OPEN') throw new BadRequestException('Pesanan ini sudah lunas atau dibatalkan');
     if (received < o.total) throw new BadRequestException('Uang diterima kurang dari total');
     const res = await this.prisma.order.updateMany({ where: { id, status: 'OPEN' }, data: { status: 'PAID', paidAt: new Date() } });
+    if (res.count) this.rt.emit(u.oid, 'orders', 'tables', 'notif');
     if (res.count === 0) throw new BadRequestException('Pesanan ini baru saja diproses di perangkat lain');
     await this.prisma.payment.create({ data: { orderId: id, method: 'CASH', amount: o.total, received, change: received - o.total } });
     return this.get(u, id);
@@ -235,6 +241,7 @@ export class OrdersService {
         await tx.product.updateMany({ where: { id: productId, stock: { not: null } }, data: { stock: { increment: qty } } });
       }
     });
+    this.rt.emit(u.oid, 'orders', 'tables', 'notif', 'stock');
     return this.get(u, id);
   }
 
@@ -243,18 +250,30 @@ export class OrdersService {
   async kitchen(u: AuthUser) {
     const { start, end } = dayRange();
     const base: Prisma.OrderWhereInput = { outletId: u.oid!, status: { not: 'CANCELLED' }, createdAt: { gte: start, lt: end } };
-    const [queue, done] = await Promise.all([
+    const [queue, ready, served, settings] = await Promise.all([
       this.prisma.order.findMany({ where: { ...base, kitchenDoneAt: null }, orderBy: { createdAt: 'asc' }, include: orderInclude, take: 100 }),
-      this.prisma.order.findMany({ where: { ...base, kitchenDoneAt: { not: null } }, orderBy: { kitchenDoneAt: 'desc' }, include: orderInclude, take: 20 }),
+      // selesai dimasak tapi belum diantar pelayan
+      this.prisma.order.findMany({ where: { ...base, kitchenDoneAt: { not: null }, servedAt: null }, orderBy: { kitchenDoneAt: 'asc' }, include: orderInclude, take: 100 }),
+      this.prisma.order.findMany({ where: { ...base, servedAt: { not: null } }, orderBy: { servedAt: 'desc' }, include: orderInclude, take: 15 }),
+      this.settings.getKitchen(u.tid!),
     ]);
-    return { queue: queue.map(present), done: done.map(present) };
+    return { queue: queue.map(present), ready: ready.map(present), served: served.map(present), done: ready.map(present), settings };
+  }
+
+  /** step: done = selesai dimasak, undo = kembali ke antrean, served = sudah diantar, unserve = batal antar */
+  async kitchenStep(u: AuthUser, id: string, step: 'done' | 'undo' | 'served' | 'unserve') {
+    const o = await this.load(u, id);
+    if (o.status === 'CANCELLED') throw new BadRequestException('Pesanan sudah dibatalkan');
+    const now = new Date();
+    const data: Prisma.OrderUpdateInput =
+      step === 'done' ? { kitchenDoneAt: now } : step === 'undo' ? { kitchenDoneAt: null, servedAt: null } : step === 'served' ? { servedAt: now, kitchenDoneAt: o.kitchenDoneAt ?? now } : { servedAt: null };
+    await this.prisma.order.update({ where: { id }, data });
+    this.rt.emit(u.oid, 'orders');
+    return this.get(u, id);
   }
 
   async kitchenDone(u: AuthUser, id: string, done: boolean) {
-    const o = await this.load(u, id);
-    if (o.status === 'CANCELLED') throw new BadRequestException('Pesanan sudah dibatalkan');
-    await this.prisma.order.update({ where: { id }, data: { kitchenDoneAt: done ? new Date() : null } });
-    return this.get(u, id);
+    return this.kitchenStep(u, id, done ? 'done' : 'undo');
   }
 
   async list(u: AuthUser, date?: string, status?: string) {

@@ -26,6 +26,8 @@ const router = createRouter({
         { path: 'pengaturan/akun', name: 'accounts', component: () => import('./views/AccountsView.vue'), meta: { menu: 'accounts' } },
         { path: 'pengaturan/perangkat', name: 'devices', component: () => import('./views/DevicesView.vue'), meta: { menu: 'devices' } },
         { path: 'pengaturan/profil', name: 'profile', component: () => import('./views/ProfileView.vue'), meta: { menu: 'profile' } },
+        { path: 'pengaturan/keamanan', name: 'security', component: () => import('./views/SecurityView.vue'), meta: { menu: 'security' } },
+        { path: 'inventori/bahan', name: 'ingredients', component: () => import('./views/IngredientsView.vue'), meta: { menu: 'ingredients' } },
         { path: 'meja', name: 'tables', component: () => import('./views/TablesView.vue'), meta: { menu: 'tables' } },
         { path: 'stok', name: 'stock', component: () => import('./views/StockView.vue'), meta: { menu: 'stock' } },
         { path: 'dapur', name: 'kitchen', component: () => import('./views/KitchenView.vue'), meta: { menu: 'kitchen' } },
@@ -38,7 +40,7 @@ const router = createRouter({
 
 export const ROUTE_OF: Record<string, string> = {
   pos: 'pos', orders: 'orders', summary: 'summary', products: 'products', optset: 'optset', navset: 'navset', outlet: 'outlet',
-  theme: 'theme', receipt: 'receipt', accounts: 'accounts', devices: 'devices', profile: 'profile', stock: 'stock', kitchen: 'kitchen', tables: 'tables',
+  theme: 'theme', receipt: 'receipt', accounts: 'accounts', devices: 'devices', profile: 'profile', security: 'security', ingredients: 'ingredients', stock: 'stock', kitchen: 'kitchen', tables: 'tables',
 };
 
 router.beforeEach(async (to) => {

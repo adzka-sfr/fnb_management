@@ -9,6 +9,7 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true, // bisa dibuka dari HP/tablet di jaringan yang sama
-    proxy: { '/api': api, '/uploads': api },
+    // ws: true supaya WebSocket realtime (/api/socket.io) ikut diteruskan ke server Nest
+    proxy: { '/api': { target: api, ws: true }, '/uploads': api },
   },
 });

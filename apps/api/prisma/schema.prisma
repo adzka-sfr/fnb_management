@@ -80,6 +80,8 @@ model Outlet {
   featureOverrides OutletFeature[]
   devices          Device[]
   tables           DiningTable[]
+  floorObjects     FloorObject[]
+  ingredients      Ingredient[]
 
   @@unique([tenantId, code])
 }
@@ -96,6 +98,7 @@ model User {
   active         Boolean   @default(true)
   failedPinCount Int       @default(0)
   pinLockedUntil DateTime?
+  idleMinutes    Int? // keluar otomatis khusus akun ini; null = ikut pengaturan peran
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
 
@@ -132,6 +135,7 @@ model Product {
   isSignature Boolean   @default(false) // tampil di pintasan Signature kasir
   soldOut     Boolean   @default(false)
   stock       Int? // stok menu siap jual; null = tidak dilacak
+  lowStockAt  Int? // batas "menipis" khusus menu ini; null = bawaan (5)
   sortOrder   Int       @default(0)
   deletedAt   DateTime?
   createdAt   DateTime  @default(now())
@@ -186,25 +190,27 @@ model ProductModifierGroup {
 }
 
 model Order {
-  id            String      @id @default(uuid(7)) @db.Char(36)
-  tenantId      String      @db.Char(36)
-  outletId      String      @db.Char(36)
-  no            String      @db.VarChar(40)
-  mutationId    String?     @unique @db.VarChar(64) // kunci idempoten dari perangkat
-  type          OrderType
-  tableNo       String?     @db.VarChar(10)
-  status        OrderStatus @default(OPEN)
-  subtotal      Int
-  tax           Int
-  total         Int
-  taxRate       Int
-  cashierId     String      @db.Char(36)
-  cancelReason  String?     @db.VarChar(255)
-  kitchenDoneAt DateTime? // dapur menandai pesanan selesai dibuat
-  createdAt     DateTime    @default(now())
-  paidAt        DateTime?
-  cancelledAt   DateTime?
-  updatedAt     DateTime    @updatedAt
+  id              String      @id @default(uuid(7)) @db.Char(36)
+  tenantId        String      @db.Char(36)
+  outletId        String      @db.Char(36)
+  no              String      @db.VarChar(40)
+  mutationId      String?     @unique @db.VarChar(64) // kunci idempoten dari perangkat
+  type            OrderType
+  tableNo         String?     @db.VarChar(10)
+  status          OrderStatus @default(OPEN)
+  subtotal        Int
+  tax             Int
+  total           Int
+  taxRate         Int
+  cashierId       String      @db.Char(36)
+  cancelReason    String?     @db.VarChar(255)
+  kitchenDoneAt   DateTime? // dapur menandai pesanan selesai dibuat
+  tableReleasedAt DateTime? // meja dikosongkan (pelanggan sudah pergi)
+  servedAt        DateTime? // pelayan sudah mengantar pesanan ke meja
+  createdAt       DateTime    @default(now())
+  paidAt          DateTime?
+  cancelledAt     DateTime?
+  updatedAt       DateTime    @updatedAt
 
   tenant   Tenant      @relation(fields: [tenantId], references: [id])
   outlet   Outlet      @relation(fields: [outletId], references: [id])
@@ -269,6 +275,13 @@ model DiningTable {
   seats     Int?
   active    Boolean   @default(true)
   sortOrder Int       @default(0)
+  // posisi di denah (satuan piksel papan); null = belum ditaruh di denah
+  x         Int?
+  y         Int?
+  w         Int?
+  h         Int?
+  shape     String    @default("rect") @db.VarChar(10) // rect | round
+  rotation  Int       @default(0)
   deletedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -276,6 +289,67 @@ model DiningTable {
   outlet Outlet @relation(fields: [outletId], references: [id])
 
   @@index([outletId, sortOrder])
+}
+
+// Benda lain di denah: dinding, zona, pintu, bar/kasir, tanaman, tulisan.
+model FloorObject {
+  id        String   @id @default(uuid(7)) @db.Char(36)
+  outletId  String   @db.Char(36)
+  area      String   @default("") @db.VarChar(40)
+  type      String   @db.VarChar(20)
+  x         Int
+  y         Int
+  w         Int
+  h         Int
+  rotation  Int      @default(0)
+  label     String?  @db.VarChar(60)
+  createdAt DateTime @default(now())
+
+  outlet Outlet @relation(fields: [outletId], references: [id])
+
+  @@index([outletId, area])
+}
+
+// Bahan baku (gas, beras, es batu, dll) per outlet.
+model Ingredient {
+  id         String    @id @default(uuid(7)) @db.Char(36)
+  outletId   String    @db.Char(36)
+  name       String    @db.VarChar(80)
+  unit       String    @db.VarChar(20) // kg, liter, tabung, pcs, ...
+  stock      Decimal   @default(0) @db.Decimal(14, 3)
+  lowStockAt Decimal?  @db.Decimal(14, 3)
+  note       String?   @db.VarChar(255)
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  outlet Outlet           @relation(fields: [outletId], references: [id])
+  moves  IngredientMove[]
+
+  @@index([outletId])
+}
+
+enum MoveType {
+  IN // barang masuk / pembelian
+  OUT // pemakaian
+  WASTE // terbuang / rusak
+  ADJUST // penyesuaian hasil hitung fisik
+}
+
+model IngredientMove {
+  id           String   @id @default(uuid(7)) @db.Char(36)
+  ingredientId String   @db.Char(36)
+  type         MoveType
+  qty          Decimal  @db.Decimal(14, 3) // selalu positif kecuali ADJUST (selisih)
+  stockAfter   Decimal  @db.Decimal(14, 3)
+  note         String?  @db.VarChar(255)
+  userId       String   @db.Char(36)
+  userName     String   @db.VarChar(120)
+  createdAt    DateTime @default(now())
+
+  ingredient Ingredient @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+
+  @@index([ingredientId, createdAt])
 }
 
 // Perangkat (tablet/HP/laptop) yang terdaftar ke satu outlet.
@@ -290,6 +364,7 @@ model Device {
   activatedAt    DateTime?
   lastSeenAt     DateTime?
   userAgent      String?   @db.VarChar(255)
+  staffIds       Json? // karyawan yang tampil di layar PIN perangkat ini; null = semua
   revokedAt      DateTime?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt

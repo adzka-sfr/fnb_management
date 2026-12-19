@@ -58,6 +58,17 @@ export class OrdersController {
     return this.orders.kitchenDone(u, id, false);
   }
 
+  /** Pelayan/kasir menandai pesanan sudah diantar ke meja. */
+  @Post(':id/served') @HttpCode(200) @Menu('kitchen', 'orders', 'pos')
+  served(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.orders.kitchenStep(u, id, 'served');
+  }
+
+  @Post(':id/unserve') @HttpCode(200) @Menu('kitchen', 'orders', 'pos')
+  unserve(@CurrentUser() u: AuthUser, @Param('id') id: string) {
+    return this.orders.kitchenStep(u, id, 'unserve');
+  }
+
   @Get(':id') @Menu('orders', 'pos')
   get(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     return this.orders.get(u, id);

@@ -12,6 +12,8 @@ import { SettingsModule } from './settings/settings.module';
 import { CatalogModule } from './catalog/catalog.module';
 import { OrdersModule } from './orders/orders.module';
 import { ReportsModule } from './reports/reports.controller';
+import { RealtimeModule } from './realtime/realtime.gateway';
+import { InventoryModule } from './inventory/ingredients.controller';
 import { HealthController } from './health.controller';
 import { UPLOAD_DIR } from './common/upload';
 
@@ -26,12 +28,14 @@ const WEB_DIST = process.env.WEB_DIST ?? join(__dirname, '..', '..', 'web', 'dis
       ...(existsSync(WEB_DIST) ? [{ rootPath: WEB_DIST, exclude: ['/api/{*path}', '/uploads/{*path}'] }] : []),
     ),
     PrismaModule,
+    RealtimeModule,
     AccessModule,
     AuthModule,
     SettingsModule,
     CatalogModule,
     OrdersModule,
     ReportsModule,
+    InventoryModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AppGuard }],

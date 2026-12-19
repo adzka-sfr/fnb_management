@@ -12,14 +12,17 @@ Saat produksi, backend juga menyajikan hasil build frontend, jadi cukup **satu a
 - Login pemilik (email + kata sandi saja) dan kasir/dapur (PIN 4 angka di perangkat yang sudah didaftarkan pemilik)
 - Peran Pemilik, Kasir, dan Dapur, plus fondasi Super Admin untuk penyedia platform
 - Perangkat terdaftar: pemilik membuat link aktivasi sekali pakai (dengan kode QR) untuk tiap HP/tablet
-- Keluar otomatis saat perangkat tidak dipakai (durasi diatur pemilik), buka kunci akun yang salah PIN
+- Keluar otomatis saat perangkat tidak dipakai: menit bebas per peran (pemilik/kasir/dapur) dan khusus per akun; buka kunci akun yang salah PIN
+- Pilih karyawan yang tampil di layar PIN tiap perangkat
 - Kelola kategori, menu, harga, foto (dipotong persegi), Signature, dan tandai stok habis; pilih banyak menu sekaligus atau seret ke kategori
-- Stok menu: berkurang saat terjual, kembali saat batal, tampil di tiap menu kasir
+- Stok menu: berkurang saat terjual, kembali saat batal, tampil di tiap menu kasir, batas menipis per menu
+- Bahan baku (gas, beras, es batu, ...): catat masuk, pakai, terbuang, hitung ulang, dengan riwayat dan peringatan menipis
 - Grup opsi menu (ukuran, gula, es, tambahan berbayar) yang dipasang ke banyak menu sekaligus
-- Meja: pemilik membuat daftar meja per area; kasir memilih meja (meja terisi ditandai)
-- Layar dapur: antrean pesanan hari ini dan tombol selesai
+- Meja: pemilik membuat daftar meja per area dan menggambar denah (dinding, pintu, bar, zona, meja kotak/bundar, kursi); kasir memilih meja dari daftar atau denah; meja tetap terisi sampai dikosongkan
+- Layar dapur: antrean dan kolom "Siap diantar" untuk pelayan, batas waktu kuning/merah diatur pemilik
+- Realtime antar perangkat lewat WebSocket (socket.io di `/api/socket.io`), dengan polling sebagai cadangan
 - Desain struk: kertas 58/80 mm, logo, teks, dan isi struk dengan pratinjau langsung
-- Kasir: kategori vertikal + pencarian, keranjang, dine-in (nomor meja) atau take away, catatan per item, bayar tunai dengan nominal cepat dan kembalian, struk di layar dan cetak lewat browser, simpan pesanan untuk dibayar nanti
+- Kasir: kategori vertikal + pencarian, keranjang, dine-in (nomor meja) atau take away, catatan per item, bayar tunai dengan numpad di layar, nominal cepat, dan kembalian, struk di layar dan cetak lewat browser, simpan pesanan untuk dibayar nanti
 - Daftar pesanan (dibuka, lunas, dibatalkan) dengan detail dan cetak ulang struk
 - Ringkasan penjualan hari ini
 - Pengaturan khusus pemilik: tampilan (warna, font, terang/gelap), menu navigasi (tampil, urutan, 4 menu bar bawah HP, akses kasir), info outlet dan pajak
@@ -112,5 +115,7 @@ Ringkasnya, nanti setelah Tahap 1 lolos uji:
 1. Buat database MySQL di hPanel, isi `DATABASE_URL` dan `JWT_SECRET` (teks acak panjang) sebagai environment variable.
 2. Perintah build: `npm install && npm run build && npm run db:deploy`; perintah start: `npm start`; versi Node 22.
 3. Isi data awal sekali dengan `npm run db:seed` (atau buat tenant/outlet sendiri).
+
+Realtime memakai WebSocket di alamat yang sama dengan aplikasi; Web Apps Node.js Hostinger mendukungnya. Bila proxy hosting memblokir WebSocket, socket.io otomatis turun ke long-polling.
 
 Tidak ada ketergantungan yang butuh VPS: Prisma memakai driver MySQL murni JavaScript, foto menu disimpan di folder `apps/api/uploads`.

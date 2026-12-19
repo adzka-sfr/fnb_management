@@ -1,3 +1,4 @@
+import { CatalogChanged } from '../realtime/realtime.gateway';
 import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Put, UploadedFile, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Type } from 'class-transformer';
@@ -19,6 +20,7 @@ class OrderIdsDto {
   @IsArray() @IsString({ each: true }) ids: string[];
 }
 class ProductDto {
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) lowStockAt?: number | null;
   @IsString() categoryId: string;
   @IsString() @Length(1, 120) name: string;
   @IsInt() @Min(0) @Max(100_000_000) price: number;
@@ -27,6 +29,7 @@ class ProductDto {
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000) stock?: number | null;
 }
 class ProductPatchDto {
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) lowStockAt?: number | null;
   @IsOptional() @IsString() categoryId?: string;
   @IsOptional() @IsString() @Length(1, 120) name?: string;
   @IsOptional() @IsInt() @Min(0) @Max(100_000_000) price?: number;
@@ -49,6 +52,8 @@ class StockItemDto {
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000) stock?: number | null;
   /** Tambah/kurangi stok dari jumlah sekarang. */
   @IsOptional() @IsInt() @Min(-1_000_000) @Max(1_000_000) delta?: number;
+  /** Batas stok menipis khusus menu ini. null = bawaan. */
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000) lowStockAt?: number | null;
 }
 class StockDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(1000) @ValidateNested({ each: true }) @Type(() => StockItemDto) items: StockItemDto[];
@@ -67,6 +72,7 @@ class GroupDto {
 }
 
 @Controller('catalog')
+@UseInterceptors(CatalogChanged)
 export class CatalogController {
   constructor(private catalog: CatalogService) {}
 

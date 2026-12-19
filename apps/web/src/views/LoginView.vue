@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { api, tokens } from '../lib/api';
+import { api, ApiError, tokens } from '../lib/api';
 import { clock, longDate } from '../lib/format';
 import type { Theme } from '../lib/theme';
 import { useSession } from '../stores/session';
@@ -12,7 +12,8 @@ interface DeviceInfo { outlet: { id: string; name: string; code: string; address
 const router = useRouter();
 const session = useSession();
 const device = ref<DeviceInfo | null>(null);
-const mode = ref<'loading' | 'pin' | 'email'>('loading');
+const mode = ref<'loading' | 'pin' | 'email' | 'offline'>('loading');
+let retry: ReturnType<typeof setTimeout> | null = null;
 const now = ref(new Date());
 const timer = setInterval(() => (now.value = new Date()), 30000);
 
@@ -43,9 +44,18 @@ async function loadDevice() {
     session.setTheme(device.value.theme);
     staffId.value = device.value.staff.find((s) => s.role === 'CASHIER')?.id ?? device.value.staff[0]?.id ?? '';
     mode.value = device.value.staff.length ? 'pin' : 'email';
-  } catch {
-    tokens.device = null;
-    mode.value = 'email';
+  } catch (e) {
+    // Hanya lupakan perangkat kalau server memastikan token tidak berlaku (dicabut/kedaluwarsa).
+    // Gangguan jaringan sesaat (mis. laptop baru bangun dari tidur saat keluar otomatis) tidak boleh
+    // menghapus pendaftaran perangkat, karena itu yang dulu membuat layar jatuh ke login pemilik.
+    if (e instanceof ApiError && [401, 403, 404].includes(e.status)) {
+      tokens.device = null;
+      mode.value = 'email';
+    } else {
+      mode.value = 'offline';
+      if (retry) clearTimeout(retry);
+      retry = setTimeout(loadDevice, 5000);
+    }
   }
 }
 
@@ -114,6 +124,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   clearInterval(timer);
+  if (retry) clearTimeout(retry);
   document.removeEventListener('keydown', onKey);
 });
 </script>
@@ -184,6 +195,13 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <button style="border: 0; background: transparent; color: var(--accent-text); font-weight: 600; font-size: 14px; min-height: 44px" @click="mode = 'email'">Pemilik? Masuk dengan email dan kata sandi</button>
+      </div>
+
+      <div v-else-if="mode === 'offline'" role="alert" style="width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 14px; text-align: center">
+        <h2 style="margin: 0; font-size: 22px; font-weight: 700">Server belum terjangkau</h2>
+        <p style="margin: 0; color: var(--muted); font-size: 14px">Perangkat ini tetap terdaftar. Layar PIN muncul lagi otomatis begitu koneksi pulih.</p>
+        <button class="btn btn-primary" style="min-height: 48px" @click="loadDevice">Coba lagi sekarang</button>
+        <button style="border: 0; background: transparent; color: var(--accent-text); font-weight: 600; font-size: 14px; min-height: 44px" @click="mode = 'email'">Pemilik? Masuk dengan email</button>
       </div>
 
       <form v-else-if="mode === 'email'" style="width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 18px" @submit.prevent="submitEmail">

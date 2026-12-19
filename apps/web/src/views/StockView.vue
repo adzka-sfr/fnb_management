@@ -4,7 +4,8 @@ import Icon from '../components/Icon.vue';
 import Toggle from '../components/Toggle.vue';
 import { api } from '../lib/api';
 import { initials } from '../lib/format';
-import { stockColor, stockState, stockText } from '../lib/stock';
+import { LOW_STOCK, stockColor, stockState, stockText } from '../lib/stock';
+import { useLive } from '../lib/realtime';
 import type { Product } from '../lib/types';
 import { useCatalog } from '../stores/catalog';
 import { useSession } from '../stores/session';
@@ -14,6 +15,8 @@ const catalog = useCatalog();
 const s = useSession();
 const toast = useToast();
 onMounted(() => catalog.load());
+// stok berubah di perangkat lain (terjual/dibatalkan/diubah pemilik): muat ulang langsung
+useLive(['stock', 'catalog'], () => catalog.load(true));
 const canEdit = computed(() => s.isOwner);
 
 const q = ref('');
@@ -51,11 +54,14 @@ const groups = computed(() => {
 });
 
 const drafts = ref<Record<string, string>>({});
-async function setStock(p: Product, body: { stock?: number | null; delta?: number }) {
+async function setStock(p: Product, body: { stock?: number | null; delta?: number; lowStockAt?: number | null }) {
   try {
-    const r = await api<{ items: { id: string; stock: number | null }[] }>('/catalog/stock', { method: 'PATCH', body: { items: [{ id: p.id, ...body }] } });
+    const r = await api<{ items: { id: string; stock: number | null; lowStockAt: number | null }[] }>('/catalog/stock', { method: 'PATCH', body: { items: [{ id: p.id, ...body }] } });
     const row = r.items.find((x) => x.id === p.id);
-    if (row) p.stock = row.stock;
+    if (row) {
+      p.stock = row.stock;
+      p.lowStockAt = row.lowStockAt;
+    }
     delete drafts.value[p.id];
   } catch (e) {
     toast.err((e as Error).message);
@@ -67,6 +73,15 @@ function commit(p: Product) {
   const n = parseInt(raw.replace(/\D/g, '') || '0', 10);
   if (n !== p.stock) setStock(p, { stock: n });
   else delete drafts.value[p.id];
+}
+// batas menipis per menu: kosong = bawaan
+const lowDrafts = ref<Record<string, string>>({});
+function commitLow(p: Product) {
+  const raw = lowDrafts.value[p.id];
+  if (raw === undefined) return;
+  delete lowDrafts.value[p.id];
+  const v = raw.trim() === '' ? null : parseInt(raw.replace(/\D/g, '') || '0', 10);
+  if (v !== p.lowStockAt) setStock(p, { lowStockAt: v });
 }
 function track(p: Product, on: boolean) {
   setStock(p, { stock: on ? 0 : null });
@@ -116,6 +131,19 @@ function track(p: Product, on: boolean) {
             />
             <button :aria-label="'Tambah stok ' + p.name" style="width: 40px; height: 40px; border: 0; border-radius: 10px; background: transparent; font-size: 20px; font-weight: 600" @click="setStock(p, { delta: 1 })">+</button>
           </div>
+          <label v-if="p.stock !== null" style="display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 11px; font-weight: 600; color: var(--muted)">
+            <input
+              :value="lowDrafts[p.id] ?? (p.lowStockAt ?? '')"
+              :placeholder="String(LOW_STOCK)"
+              :aria-label="'Batas menipis ' + p.name + ', kosong = bawaan ' + LOW_STOCK"
+              inputmode="numeric"
+              class="num"
+              style="width: 56px; height: 40px; border: 1px solid var(--border); background: var(--surface); border-radius: 10px; text-align: center; font-weight: 700; font-size: 15px"
+              @input="lowDrafts[p.id] = ($event.target as HTMLInputElement).value"
+              @keydown.enter="commitLow(p)"
+              @blur="commitLow(p)"
+            />Batas menipis
+          </label>
           <span style="display: flex; flex-direction: column; align-items: center; font-size: 11px; font-weight: 600; color: var(--muted)">
             <Toggle :model-value="p.stock !== null" :label="'Lacak stok ' + p.name" @update:model-value="(v) => track(p, v)" />Lacak
           </span>
@@ -124,6 +152,6 @@ function track(p: Product, on: boolean) {
       </div>
     </section>
     <p v-if="catalog.loaded && !groups.length" style="margin: 0; padding: 32px; text-align: center; color: var(--muted)">Tidak ada menu yang cocok.</p>
-    <p style="margin: 0; font-size: 13px; color: var(--muted)">Menu yang stoknya tidak dilacak selalu bisa dijual (kecuali ditandai habis). Stok menipis = {{ 5 }} atau kurang.</p>
+    <p style="margin: 0; font-size: 13px; color: var(--muted)">Menu yang stoknya tidak dilacak selalu bisa dijual (kecuali ditandai habis). Stok dianggap menipis bila sama atau di bawah "Batas menipis" menu itu (kosong = bawaan {{ LOW_STOCK }}).</p>
   </div>
 </template>

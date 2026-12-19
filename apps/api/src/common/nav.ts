@@ -23,6 +23,7 @@ export const NAV: NavNode[] = [
     icon: 'inventory',
     kids: [
       { id: 'stock', label: 'Stok menu', icon: 'stock', feature: 'INVENTORY', kasirDefault: true },
+      { id: 'ingredients', label: 'Bahan baku', icon: 'box', feature: 'INGREDIENTS', kasirDefault: true },
       { id: 'supplier', label: 'Supplier', icon: 'supplier', feature: 'SUPPLIER' },
       { id: 'opname', label: 'Stok opname', icon: 'opname', feature: 'STOCK_OPNAME' },
     ],
@@ -56,7 +57,8 @@ export const NAV: NavNode[] = [
       { id: 'receipt', label: 'Desain struk', icon: 'printer', feature: 'RECEIPT_DESIGN', lock: true },
       { id: 'accounts', label: 'Akun karyawan', icon: 'staff', feature: 'ACCOUNTS', lock: true },
       { id: 'devices', label: 'Perangkat', icon: 'device', feature: 'DEVICES', lock: true },
-      { id: 'profile', label: 'Profil & keamanan', icon: 'shield', feature: 'PROFILE', lock: true },
+      { id: 'security', label: 'Keamanan', icon: 'shield', feature: 'SECURITY', lock: true },
+      { id: 'profile', label: 'Profil saya', icon: 'user', feature: 'PROFILE', lock: true },
     ],
   },
 ];
@@ -74,12 +76,14 @@ export const FEATURES: { code: string; name: string; stage: number; core?: boole
   { code: 'RECEIPT_DESIGN', name: 'Desain struk', stage: 1, core: true },
   { code: 'ACCOUNTS', name: 'Akun karyawan (PIN, buka kunci)', stage: 1, core: true },
   { code: 'DEVICES', name: 'Perangkat terdaftar', stage: 1, core: true },
-  { code: 'PROFILE', name: 'Profil dan keamanan pemilik', stage: 1, core: true },
+  { code: 'SECURITY', name: 'Keamanan (keluar otomatis per peran)', stage: 1, core: true },
+  { code: 'PROFILE', name: 'Profil pemilik (nama, email, sandi)', stage: 1, core: true },
   { code: 'KDS', name: 'Layar dapur', stage: 1, description: 'Akun dapur melihat antrean pesanan dan menandai selesai' },
   { code: 'INVENTORY', name: 'Stok menu', stage: 1, description: 'Jumlah stok per menu, berkurang otomatis saat terjual' },
+  { code: 'INGREDIENTS', name: 'Bahan baku', stage: 1, description: 'Stok bahan (gas, beras, es batu): masuk, pakai, penyesuaian, riwayat' },
   { code: 'SUPPLIER', name: 'Supplier dan pembelian', stage: 5 },
   { code: 'STOCK_OPNAME', name: 'Stok opname', stage: 5 },
-  { code: 'TABLE_ORDER', name: 'Meja', stage: 1, description: 'Pemilik membuat daftar meja; kasir memilih meja untuk dine-in' },
+  { code: 'TABLE_ORDER', name: 'Meja dan denah', stage: 1, description: 'Pemilik membuat daftar meja dan denah; kasir memilih meja untuk dine-in' },
   { code: 'MEMBER', name: 'Member', stage: 6 },
   { code: 'PROMO', name: 'Promo dan voucher', stage: 6 },
   { code: 'REPORT', name: 'Laporan lanjut', stage: 7 },
@@ -93,7 +97,7 @@ for (const n of NAV) {
 }
 
 /** Menu yang bisa dibuka akun dapur (tetap harus aktif di paket dan tidak disembunyikan). */
-export const DAPUR_MENUS = ['kitchen', 'stock'];
+export const DAPUR_MENUS = ['kitchen', 'stock', 'ingredients'];
 
 export interface NavConfig {
   order: string[]; // urutan menu tingkat atas

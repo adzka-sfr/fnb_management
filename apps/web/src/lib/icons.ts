@@ -66,6 +66,21 @@ export const ICONS: Record<string, string> = {
   cake: 'M4 21h16v-8H4v8ZM4 16c2 0 2 1.5 4 1.5S10 16 12 16s2 1.5 4 1.5S18 16 20 16M12 13V9',
   gift: 'M3 8h18v4H3ZM5 12v9h14v-9M12 8v13',
   bottle: 'M10 2h4v4l2 3v12a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V9l2-3V2Z',
+  box: 'M3 7l9-4 9 4v10l-9 4-9-4V7ZM3 7l9 4 9-4M12 11v10M7.5 5l9 4',
+  map: 'M9 4 3 6v14l6-2 6 2 6-2V4l-6 2-6-2ZM9 4v14M15 6v14',
+  rotate: 'M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7',
+  door: 'M5 21V4h9v17M14 4l5 2v15h-5M11 12h.01M3 21h18',
+  wall: 'M3 5h18v4H3ZM3 15h18v4H3ZM8 5v4M15 9v6M8 15v4',
+  zone: 'M4 4h4M12 4h4M20 4v4M20 12v4M20 20h-4M12 20H8M4 20v-4M4 12V8',
+  bar: 'M3 10h18v4H3ZM5 14v6M19 14v6M7 10V6h10v4',
+  plant: 'M12 21v-8M12 13c0-4 3-7 7-7 0 4-3 7-7 7ZM12 15c0-3-2.5-5-6-5 0 3 2.5 5 6 5ZM8 21h8',
+  text: 'M5 6V4h14v2M12 4v16M9 20h6',
+  window: 'M4 5h16v14H4ZM12 5v14M4 12h16',
+  stairs: 'M4 20h4v-4h4v-4h4V8h4V4',
+  toilet: 'M7 4h4v8H7ZM5 12h14a7 7 0 0 1-7 7v2M9 21h6',
+  wifi: 'M2 9a15 15 0 0 1 20 0M5 12.5a10 10 0 0 1 14 0M8.5 16a5 5 0 0 1 7 0M12 19.5h.01',
+  cash: 'M3 7h18v10H3ZM12 9.5a2.5 2.5 0 1 0 0 5a2.5 2.5 0 1 0 0-5M6 10v4M18 10v4',
+  backspace: 'M9 5h11v14H9l-6-7 6-7ZM12 9l5 6M17 9l-5 6',
 };
 
 export const CATEGORY_ICONS = ['cup', 'glass', 'leaf', 'juice', 'bowl', 'noodle', 'fries', 'bread', 'cake', 'gift', 'plus', 'bottle', 'star'];
