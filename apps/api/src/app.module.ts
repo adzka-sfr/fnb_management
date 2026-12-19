@@ -14,6 +14,7 @@ import { OrdersModule } from './orders/orders.module';
 import { ReportsModule } from './reports/reports.controller';
 import { RealtimeModule } from './realtime/realtime.gateway';
 import { InventoryModule } from './inventory/ingredients.controller';
+import { ControlModule } from './control/control.module';
 import { HealthController } from './health.controller';
 import { UPLOAD_DIR } from './common/upload';
 
@@ -29,6 +30,7 @@ const WEB_DIST = process.env.WEB_DIST ?? join(__dirname, '..', '..', 'web', 'dis
     ),
     PrismaModule,
     RealtimeModule,
+    ControlModule,
     AccessModule,
     AuthModule,
     SettingsModule,

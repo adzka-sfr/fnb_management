@@ -1,3 +1,4 @@
+import { STAFF_DB_ROLES, type StaffDbRole } from '../common/auth-user';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { BadRequestException, Body, Controller, Get, HttpCode, NotFoundException, Param, Patch, Post } from '@nestjs/common';
 import { IsBoolean, IsIn, IsOptional, IsString, Length, Matches } from 'class-validator';
@@ -9,12 +10,12 @@ import { initials } from '../auth/auth.service';
 
 class AccountDto {
   @IsString() @Length(1, 120) name: string;
-  @IsIn(['CASHIER', 'KITCHEN']) role: 'CASHIER' | 'KITCHEN';
+  @IsIn([...STAFF_DB_ROLES]) role: StaffDbRole;
   @Matches(/^\d{4}$/, { message: 'PIN berupa 4 angka' }) pin: string;
 }
 class AccountPatchDto {
   @IsOptional() @IsString() @Length(1, 120) name?: string;
-  @IsOptional() @IsIn(['CASHIER', 'KITCHEN']) role?: 'CASHIER' | 'KITCHEN';
+  @IsOptional() @IsIn([...STAFF_DB_ROLES]) role?: StaffDbRole;
   @IsOptional() @Matches(/^\d{4}$/, { message: 'PIN berupa 4 angka' }) pin?: string;
   @IsOptional() @IsBoolean() active?: boolean;
 }
@@ -26,7 +27,7 @@ export class AccountsController {
   constructor(private prisma: PrismaService, private rt: RealtimeGateway) {}
 
   private async staff(u: AuthUser, id: string) {
-    const s = await this.prisma.user.findFirst({ where: { id, tenantId: u.tid!, role: { in: ['CASHIER', 'KITCHEN'] } } });
+    const s = await this.prisma.user.findFirst({ where: { id, tenantId: u.tid!, role: { in: [...STAFF_DB_ROLES] } } });
     if (!s) throw new NotFoundException('Akun tidak ditemukan');
     return s;
   }
@@ -34,7 +35,7 @@ export class AccountsController {
   @Get() @Menu('accounts')
   async list(@CurrentUser() u: AuthUser) {
     const users = await this.prisma.user.findMany({
-      where: { tenantId: u.tid!, role: { in: ['OWNER', 'CASHIER', 'KITCHEN'] } },
+      where: { tenantId: u.tid!, role: { in: ['OWNER', ...STAFF_DB_ROLES] } },
       orderBy: [{ active: 'desc' }, { role: 'asc' }, { name: 'asc' }],
     });
     const now = new Date();

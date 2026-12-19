@@ -77,7 +77,7 @@ test('PIN salah 5 kali mengunci akun sementara', async () => {
 
 test('kasir hanya melihat menu yang diizinkan dan tidak bisa kelola menu', async () => {
   const me = await call('/auth/me', { token: kasir });
-  assert.deepEqual(me.data.nav.map((n) => n.id), ['pos', 'orders', 'inventory', 'summary']);
+  assert.deepEqual(me.data.nav.map((n) => n.id), ['pos', 'orders', 'shift', 'inventory', 'summary']);
   assert.equal((await call('/catalog/categories', { token: kasir, body: { name: 'X' } })).status, 403);
   assert.equal((await call('/settings/theme', { token: kasir, method: 'PUT', body: { mode: 'dark', accent: '#000000', font: 'inter' } })).status, 403);
 });
@@ -85,7 +85,7 @@ test('kasir hanya melihat menu yang diizinkan dan tidak bisa kelola menu', async
 test('pemilik mematikan akses Ringkasan untuk kasir', async () => {
   const nav = await call('/settings/navigation', { token: owner });
   const cfg = nav.data.config;
-  await call('/settings/navigation', { token: owner, method: 'PUT', body: { ...cfg, kasirAllow: { ...cfg.kasirAllow, summary: false } } });
+  await call('/settings/navigation', { token: owner, method: 'PUT', body: { ...cfg, roleAllow: { ...cfg.roleAllow, kasir: { ...cfg.roleAllow.kasir, summary: false } } } });
   assert.equal((await call('/reports/today', { token: kasir })).status, 403);
   assert.equal((await call('/reports/today', { token: owner })).status, 200);
   await call('/settings/navigation', { token: owner, method: 'PUT', body: cfg });
@@ -194,7 +194,9 @@ test('stok berkurang saat terjual, ditolak bila kurang, kembali saat batal', asy
   assert.equal(o.status, 201);
   const stockOf = async () => (await call('/catalog', { token: kasir })).data.products.find((p) => p.id === bread.id).stock;
   assert.equal(await stockOf(), 1);
-  await call(`/orders/${o.data.id}/cancel`, { token: kasir, body: { reason: 'tes stok' } });
+  // kasir membatalkan perlu PIN manajer
+  assert.equal((await call(`/orders/${o.data.id}/cancel`, { token: kasir, body: { reason: 'tes stok' } })).status, 403);
+  assert.equal((await call(`/orders/${o.data.id}/cancel`, { token: kasir, body: { reason: 'tes stok', approval: { pin: '9999' } } })).status, 200);
   assert.equal(await stockOf(), 3);
   await call('/catalog/stock', { token: owner, method: 'PATCH', body: { items: [{ id: bread.id, delta: -5 }] } });
   assert.equal(await stockOf(), 0, 'stok tidak pernah minus');
@@ -299,7 +301,7 @@ test('pemilik mengelola meja dan kasir hanya bisa memakai meja dari daftar', asy
   const after = (await call('/tables', { token: kasir })).data.find((x) => x.name === 'VIP1');
   assert.equal(after.openOrders, 1, 'meja terisi terlihat');
   assert.equal((await call(`/tables/${t.data.id}/release`, { token: kasir, body: {} })).status, 400, 'belum dibayar tidak bisa dikosongkan');
-  await call(`/orders/${ok.data.id}/cancel`, { token: kasir, body: { reason: 'tes meja' } });
+  await call(`/orders/${ok.data.id}/cancel`, { token: kasir, body: { reason: 'tes meja', approval: { pin: '9999' } } });
 
   // bayar langsung: meja tetap terisi sampai dikosongkan
   const paid = await call('/orders', { token: kasir, body: { type: 'DINE_IN', tableNo: 'VIP1', items: [{ productId: esp.id, qty: 1 }], payment: { method: 'CASH', received: 100000 } } });
@@ -369,4 +371,155 @@ test('batas stok menipis per menu', async () => {
   assert.equal(r.data.items.find((x) => x.id === p.id).lowStockAt, 12);
   assert.equal(r.data.items.find((x) => x.id === p.id).stock, p.stock, 'stok tidak berubah');
   await call('/catalog/stock', { token: owner, method: 'PATCH', body: { items: [{ id: p.id, lowStockAt: null }] } });
+});
+
+// ===== Tahap 2: kasir operasional =====
+async function pinLogin(prefix, pin) {
+  const d = await call('/auth/device', { device });
+  const who = d.data.staff.find((s) => s.name.startsWith(prefix));
+  assert.ok(who, `akun ${prefix} ada di layar PIN`);
+  await prisma.user.update({ where: { id: who.id }, data: { failedPinCount: 0, pinLockedUntil: null } });
+  const r = await call('/auth/pin', { device, body: { userId: who.id, pin } });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data.token;
+}
+const espressoId = async () => (await call('/catalog', { token: kasir })).data.products.find((p) => p.name === 'Espresso').id;
+const baseBilling = async () => (await call('/settings/billing', { token: owner })).data;
+async function putBilling(patch) {
+  const cur = await baseBilling();
+  const body = { taxRate: cur.taxRate, serviceRate: cur.serviceRate, roundTo: cur.roundTo, roundMode: cur.roundMode, requireShift: cur.requireShift, methods: cur.methods, transferInfo: cur.transferInfo, requireRef: cur.requireRef, ...patch };
+  const r = await call('/settings/billing', { token: owner, method: 'PUT', body });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data;
+}
+
+test('Tahap 2: pajak, service charge, dan pembulatan dihitung di server', async () => {
+  const before = await baseBilling();
+  assert.equal((await call('/settings/billing', { token: kasir, method: 'PUT', body: { ...before } })).status, 403);
+  await putBilling({ taxRate: 10, serviceRate: 5, roundTo: 500, roundMode: 'nearest', requireShift: false });
+  const cfg = (await call('/orders/config', { token: kasir })).data;
+  assert.equal(cfg.serviceRate, 5);
+  assert.equal(cfg.roundTo, 500);
+  const o = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 1 }] } });
+  assert.equal(o.status, 201, JSON.stringify(o.data));
+  // 18.000 + service 5% 900 = 18.900; pajak 10% 1.890; 20.790 dibulatkan ke 500 terdekat = 21.000
+  assert.equal(o.data.service, 900);
+  assert.equal(o.data.tax, 1890);
+  assert.equal(o.data.rounding, 210);
+  assert.equal(o.data.total, 21000);
+  await putBilling({ taxRate: before.taxRate, serviceRate: 0, roundTo: 0, roundMode: 'nearest' });
+  await call(`/orders/${o.data.id}/cancel`, { token: owner, body: { reason: 'tes pajak' } });
+});
+
+test('Tahap 2: bayar campuran QRIS + tunai, metode nonaktif ditolak', async () => {
+  await putBilling({ methods: { CASH: true, QRIS: true, DEBIT: true, CREDIT: false, TRANSFER: true, OTHER: false } });
+  const o = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 2 }] } });
+  const total = o.data.total;
+  assert.equal((await call(`/orders/${o.data.id}/pay`, { token: kasir, body: { payments: [{ method: 'CREDIT', amount: total }] } })).status, 400, 'kartu kredit nonaktif');
+  assert.equal((await call(`/orders/${o.data.id}/pay`, { token: kasir, body: { payments: [{ method: 'QRIS', amount: total + 1 }] } })).status, 400, 'non-tunai melebihi total');
+  assert.equal((await call(`/orders/${o.data.id}/pay`, { token: kasir, body: { payments: [{ method: 'QRIS', amount: 20000 }] } })).status, 400, 'masih kurang');
+  const p = await call(`/orders/${o.data.id}/pay`, { token: kasir, body: { payments: [{ method: 'QRIS', amount: 20000 }, { method: 'CASH', received: 50000 }] } });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  assert.equal(p.data.status, 'PAID');
+  assert.equal(p.data.payments.length, 2);
+  const cash = p.data.payments.find((x) => x.method === 'CASH');
+  assert.equal(cash.amount, total - 20000);
+  assert.equal(cash.change, 50000 - (total - 20000));
+});
+
+test('Tahap 2: open bill tambah item, void dan diskon perlu PIN manajer, tercatat di jejak aktivitas', async () => {
+  const esp = await espressoId();
+  const o = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: esp, qty: 1 }] } });
+  const add = await call(`/orders/${o.data.id}/items`, { token: kasir, body: { items: [{ productId: esp, qty: 2, note: 'tambahan' }] } });
+  assert.equal(add.status, 200, JSON.stringify(add.data));
+  assert.equal(add.data.subtotal, 54000);
+  assert.equal(add.data.lastBatch, 2);
+  const extra = add.data.items.find((i) => i.batch === 2);
+  const noPin = await call(`/orders/${o.data.id}/void`, { token: kasir, body: { itemId: extra.id, qty: 1, reason: 'salah input' } });
+  assert.equal(noPin.status, 403);
+  assert.equal(noPin.data.code, 'APPROVAL_REQUIRED');
+  const wrong = await call(`/orders/${o.data.id}/void`, { token: kasir, body: { itemId: extra.id, qty: 1, reason: 'salah input', approval: { pin: '0000' } } });
+  assert.equal(wrong.data.code, 'APPROVAL_INVALID');
+  const v = await call(`/orders/${o.data.id}/void`, { token: kasir, body: { itemId: extra.id, qty: 1, reason: 'salah input', approval: { pin: '9999' } } });
+  assert.equal(v.status, 200, JSON.stringify(v.data));
+  assert.equal(v.data.subtotal, 36000);
+  assert.equal((await call(`/orders/${o.data.id}/discount`, { token: kasir, body: { rate: 10, note: 'pelanggan tetap' } })).status, 403);
+  const d = await call(`/orders/${o.data.id}/discount`, { token: kasir, body: { rate: 10, note: 'pelanggan tetap', approval: { pin: '9999' } } });
+  assert.equal(d.data.discount, 3600);
+  assert.equal(d.data.total, Math.round((36000 - 3600) * (1 + d.data.taxRate / 100)));
+  // manajer menyetujui sendiri tanpa PIN
+  const manajer = await pinLogin('Sari', '9999');
+  const d2 = await call(`/orders/${o.data.id}/discount`, { token: manajer, body: { amount: 5000 } });
+  assert.equal(d2.status, 200, JSON.stringify(d2.data));
+  assert.equal(d2.data.discount, 5000);
+  const log = await call('/audit?group=void', { token: owner });
+  const row = log.data.rows.find((r) => r.action === 'item.void' && r.summary.includes(o.data.no));
+  assert.ok(row, 'void tercatat');
+  assert.equal(row.approvedByName, 'Sari Manajer');
+  assert.equal((await call('/audit', { token: kasir })).status, 403);
+  assert.equal((await call('/audit', { token: manajer })).status, 200);
+  await call(`/orders/${o.data.id}/cancel`, { token: manajer, body: { reason: 'selesai tes' } });
+});
+
+test('Tahap 2: kas & shift dari buka sampai tutup dengan selisih', async () => {
+  await prisma.cashShift.updateMany({ where: { outletId, closedAt: null }, data: { closedAt: new Date(), countedCash: 0, expectedCash: 0 } });
+  await putBilling({ requireShift: true });
+  const esp = await espressoId();
+  const o1 = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: esp, qty: 1 }] } });
+  const blocked = await call(`/orders/${o1.data.id}/pay`, { token: kasir, body: { received: 50000 } });
+  assert.equal(blocked.status, 400);
+  assert.equal(blocked.data.code, 'SHIFT_REQUIRED');
+  const opened = await call('/shifts/open', { token: kasir, body: { openingCash: 200000 } });
+  assert.equal(opened.status, 200, JSON.stringify(opened.data));
+  assert.equal((await call('/shifts/open', { token: kasir, body: { openingCash: 1 } })).status, 400, 'tidak bisa buka dua shift');
+  assert.equal((await call(`/orders/${o1.data.id}/pay`, { token: kasir, body: { received: 50000 } })).status, 200);
+  const o2 = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: esp, qty: 1 }], payments: [{ method: 'QRIS', amount: o1.data.total }] } });
+  assert.equal(o2.status, 201, JSON.stringify(o2.data));
+  assert.equal((await call('/shifts/current/moves', { token: kasir, body: { type: 'IN', amount: 50000, note: 'tambah uang receh' } })).status, 200);
+  assert.equal((await call('/shifts/current/moves', { token: kasir, body: { type: 'OUT', amount: 10000, note: 'beli es batu' } })).status, 403);
+  assert.equal((await call('/shifts/current/moves', { token: kasir, body: { type: 'OUT', amount: 10000, note: 'beli es batu', approval: { pin: '9999' } } })).status, 200);
+  const x = (await call('/shifts/current', { token: kasir })).data.shift;
+  assert.equal(x.kind, 'X');
+  assert.equal(x.cash.expected, 200000 + o1.data.total + 50000 - 10000);
+  assert.equal(x.sales.orders, 2);
+  assert.ok(x.byMethod.some((m) => m.method === 'QRIS' && m.amount === o1.data.total));
+  const z = await call('/shifts/current/close', { token: kasir, body: { countedCash: x.cash.expected - 800 } });
+  assert.equal(z.status, 200, JSON.stringify(z.data));
+  assert.equal(z.data.kind, 'Z');
+  assert.equal(z.data.cash.difference, -800);
+  assert.equal((await call('/shifts/current', { token: kasir })).data.shift, null);
+  const list = await call('/shifts', { token: owner });
+  assert.equal(list.data[0].difference, -800);
+  await putBilling({ requireShift: false });
+});
+
+test('Tahap 2: laporan penjualan per jam, metode bayar, dan menu terlaris', async () => {
+  const r = await call('/reports/sales', { token: owner });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  assert.equal(r.data.byHour.length, 24);
+  assert.ok(r.data.summary.orders > 0);
+  assert.ok(r.data.byMethod.some((m) => m.method === 'CASH'));
+  assert.ok(r.data.topProducts.length > 0);
+  assert.equal((await call('/reports/sales', { token: kasir })).status, 403);
+  const manajer = await pinLogin('Sari', '9999');
+  assert.equal((await call('/reports/sales?from=2026-01-01&to=2026-01-07', { token: manajer })).status, 200);
+});
+
+test('Tahap 2: peran manajer, pelayan, gudang punya menu sendiri', async () => {
+  const ids = async (t) => {
+    const me = (await call('/auth/me', { token: t })).data;
+    return me.nav.flatMap((n) => [n.id, ...(n.kids ?? []).map((k) => k.id)]);
+  };
+  const manajer = await pinLogin('Sari', '9999');
+  const m = await ids(manajer);
+  for (const id of ['pos', 'shift', 'reports', 'audit', 'products']) assert.ok(m.includes(id), `manajer punya ${id}`);
+  assert.ok(!m.includes('settings'));
+  const pelayan = await pinLogin('Joko', '1111');
+  const p = await ids(pelayan);
+  for (const id of ['pos', 'orders', 'kitchen', 'tables']) assert.ok(p.includes(id), `pelayan punya ${id}`);
+  assert.ok(!p.includes('shift') && !p.includes('reports'));
+  const gudang = await pinLogin('Wawan', '3333');
+  const g = await ids(gudang);
+  assert.deepEqual(g.filter((x) => !['inventory'].includes(x)).sort(), ['ingredients', 'opname', 'stock', 'supplier'].filter((x) => g.includes(x)).sort());
+  assert.equal((await call('/orders', { token: gudang, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 1 }] } })).status, 403);
 });

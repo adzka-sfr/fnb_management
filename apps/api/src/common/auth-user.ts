@@ -23,3 +23,7 @@ export const Menu = (...ids: string[]) => SetMetadata(MENU_KEY, ids);
 
 export const ROLES_KEY = 'roles';
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+
+/** Peran karyawan yang masuk dengan PIN di perangkat outlet. */
+export const STAFF_DB_ROLES = ['CASHIER', 'KITCHEN', 'MANAGER', 'WAITER', 'WAREHOUSE'] as const;
+export type StaffDbRole = (typeof STAFF_DB_ROLES)[number];

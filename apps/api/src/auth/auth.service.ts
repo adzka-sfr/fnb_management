@@ -1,3 +1,4 @@
+import { STAFF_DB_ROLES } from '../common/auth-user';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
@@ -131,7 +132,7 @@ export class AuthService {
         tenantId: outlet.tenantId,
         active: true,
         pinHash: { not: null },
-        role: { in: ['CASHIER', 'KITCHEN'] }, // pemilik masuk dengan email + kata sandi, bukan PIN
+        role: { in: [...STAFF_DB_ROLES] }, // pemilik masuk dengan email + kata sandi, bukan PIN
         OR: [{ outletId: outlet.id }, { outletId: null }],
       },
       orderBy: [{ role: 'desc' }, { name: 'asc' }],

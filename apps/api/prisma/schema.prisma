@@ -24,6 +24,9 @@ enum Role {
   OWNER // pemilik usaha
   CASHIER // kasir
   KITCHEN // dapur: hanya layar dapur dan stok
+  MANAGER // manajer outlet: menyetujui void/diskon dengan PIN, laporan
+  WAITER // pelayan: pesanan, meja, antar pesanan
+  WAREHOUSE // gudang: stok dan bahan baku
 }
 
 enum OrderType {
@@ -39,6 +42,16 @@ enum OrderStatus {
 
 enum PaymentMethod {
   CASH
+  DEBIT
+  CREDIT
+  TRANSFER
+  QRIS
+  OTHER
+}
+
+enum CashMoveType {
+  IN // kas masuk (mis. tambah uang kembalian)
+  OUT // kas keluar (mis. beli es batu)
 }
 
 model Tenant {
@@ -68,7 +81,11 @@ model Outlet {
   name          String   @db.VarChar(120)
   address       String?  @db.VarChar(255)
   phone         String?  @db.VarChar(30)
-  taxRate       Int      @default(10) // persen
+  taxRate       Int      @default(10) // persen (PBJT/PB1)
+  serviceRate   Int      @default(0) // service charge, persen
+  roundTo       Int      @default(0) // pembulatan total: 0 (mati), 100, 500, 1000
+  roundMode     String   @default("nearest") @db.VarChar(10) // nearest | down | up
+  requireShift  Boolean  @default(false) // kasir wajib buka kas sebelum transaksi
   receiptFooter String?  @db.VarChar(255)
   active        Boolean  @default(true)
   createdAt     DateTime @default(now())
@@ -82,6 +99,7 @@ model Outlet {
   tables           DiningTable[]
   floorObjects     FloorObject[]
   ingredients      Ingredient[]
+  shifts           CashShift[]
 
   @@unique([tenantId, code])
 }
@@ -199,9 +217,16 @@ model Order {
   tableNo         String?     @db.VarChar(10)
   status          OrderStatus @default(OPEN)
   subtotal        Int
+  discount        Int         @default(0) // potongan nominal sebelum service & pajak
+  discountRate    Int         @default(0) // bila > 0, potongan = persen ini dari subtotal (ikut berubah saat item ditambah)
+  discountNote    String?     @db.VarChar(120)
+  serviceRate     Int         @default(0)
+  service         Int         @default(0)
   tax             Int
+  rounding        Int         @default(0) // selisih pembulatan (bisa minus)
   total           Int
   taxRate         Int
+  shiftId         String?     @db.Char(36) // shift kas saat pesanan dibayar
   cashierId       String      @db.Char(36)
   cancelReason    String?     @db.VarChar(255)
   kitchenDoneAt   DateTime? // dapur menandai pesanan selesai dibuat
@@ -232,6 +257,8 @@ model OrderItem {
   qty       Int
   total     Int
   note      String? @db.VarChar(120)
+  batch     Int     @default(1) // 1 = pesanan awal, 2+ = tambahan (open bill) supaya dapur tahu item baru
+  voidQty   Int     @default(0) // jumlah yang di-void (sudah tidak dihitung di qty/total)
 
   order     Order               @relation(fields: [orderId], references: [id], onDelete: Cascade)
   product   Product             @relation(fields: [productId], references: [id])
@@ -259,11 +286,15 @@ model Payment {
   amount    Int // yang dipakai untuk tagihan
   received  Int // uang diterima
   change    Int
+  ref       String?       @db.VarChar(60) // no. referensi kartu/transfer
+  shiftId   String?       @db.Char(36)
+  userId    String?       @db.Char(36)
   createdAt DateTime      @default(now())
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId])
+  @@index([shiftId])
 }
 
 // Meja per outlet, dibuat pemilik. Kasir memilih meja dari daftar ini untuk pesanan dine-in.
@@ -433,4 +464,59 @@ model OutletFeature {
   feature Feature @relation(fields: [featureCode], references: [code], onDelete: Cascade)
 
   @@id([outletId, featureCode])
+}
+
+// ===== Tahap 2: kas per shift dan jejak aktivitas =====
+model CashShift {
+  id           String    @id @default(uuid(7)) @db.Char(36)
+  outletId     String    @db.Char(36)
+  openedById   String    @db.Char(36)
+  openedByName String    @db.VarChar(120)
+  openedAt     DateTime  @default(now())
+  openingCash  Int
+  closedById   String?   @db.Char(36)
+  closedByName String?   @db.VarChar(120)
+  closedAt     DateTime?
+  expectedCash Int? // kas awal + tunai masuk + kas masuk - kas keluar
+  countedCash  Int? // hasil hitung fisik saat tutup
+  note         String?   @db.VarChar(255)
+
+  outlet Outlet     @relation(fields: [outletId], references: [id])
+  moves  CashMove[]
+
+  @@index([outletId, openedAt])
+}
+
+model CashMove {
+  id        String       @id @default(uuid(7)) @db.Char(36)
+  shiftId   String       @db.Char(36)
+  type      CashMoveType
+  amount    Int
+  note      String       @db.VarChar(255)
+  userId    String       @db.Char(36)
+  userName  String       @db.VarChar(120)
+  createdAt DateTime     @default(now())
+
+  shift CashShift @relation(fields: [shiftId], references: [id], onDelete: Cascade)
+
+  @@index([shiftId])
+}
+
+model AuditLog {
+  id             String   @id @default(uuid(7)) @db.Char(36)
+  tenantId       String   @db.Char(36)
+  outletId       String?  @db.Char(36)
+  userId         String   @db.Char(36)
+  userName       String   @db.VarChar(120)
+  action         String   @db.VarChar(40) // mis. order.cancel, order.discount, item.void, shift.close
+  entity         String?  @db.VarChar(30)
+  entityId       String?  @db.Char(36)
+  summary        String   @db.VarChar(255)
+  detail         Json?
+  approvedById   String?  @db.Char(36)
+  approvedByName String?  @db.VarChar(120)
+  createdAt      DateTime @default(now())
+
+  @@index([tenantId, createdAt])
+  @@index([outletId, createdAt])
 }

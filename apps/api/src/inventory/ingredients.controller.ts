@@ -62,7 +62,7 @@ export class IngredientsController {
     return (await this.prisma.user.findUnique({ where: { id: u.sub }, select: { name: true } }))?.name ?? '-';
   }
 
-  @Post() @Roles('OWNER') @Menu('ingredients')
+  @Post() @Roles('OWNER', 'MANAGER', 'WAREHOUSE') @Menu('ingredients')
   async create(@CurrentUser() u: AuthUser, @Body() dto: IngredientDto) {
     const name = dto.name.trim();
     const dup = await this.prisma.ingredient.findFirst({ where: { outletId: u.oid!, deletedAt: null, name } });
@@ -84,7 +84,7 @@ export class IngredientsController {
     return present(i);
   }
 
-  @Patch(':id') @Roles('OWNER') @Menu('ingredients')
+  @Patch(':id') @Roles('OWNER', 'MANAGER', 'WAREHOUSE') @Menu('ingredients')
   async update(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: IngredientPatchDto) {
     await this.one(u, id);
     const name = dto.name?.trim();
@@ -100,7 +100,7 @@ export class IngredientsController {
     return present(i);
   }
 
-  @Delete(':id') @Roles('OWNER') @Menu('ingredients')
+  @Delete(':id') @Roles('OWNER', 'MANAGER', 'WAREHOUSE') @Menu('ingredients')
   async remove(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     await this.one(u, id);
     await this.prisma.ingredient.update({ where: { id }, data: { deletedAt: new Date() } });

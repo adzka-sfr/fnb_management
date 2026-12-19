@@ -83,73 +83,73 @@ export class CatalogController {
     return this.catalog.catalog(u.tid!, u.oid);
   }
 
-  @Post('categories') @Roles('OWNER') @Menu('products')
+  @Post('categories') @Roles('OWNER', 'MANAGER') @Menu('products')
   createCategory(@CurrentUser() u: AuthUser, @Body() dto: CategoryDto) {
     return this.catalog.createCategory(u.tid!, dto);
   }
-  @Put('categories/order') @Roles('OWNER') @Menu('products')
+  @Put('categories/order') @Roles('OWNER', 'MANAGER') @Menu('products')
   reorder(@CurrentUser() u: AuthUser, @Body() dto: OrderIdsDto) {
     return this.catalog.reorderCategories(u.tid!, dto.ids);
   }
-  @Patch('categories/:id') @Roles('OWNER') @Menu('products')
+  @Patch('categories/:id') @Roles('OWNER', 'MANAGER') @Menu('products')
   updateCategory(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: CategoryPatchDto) {
     return this.catalog.updateCategory(u.tid!, id, dto);
   }
-  @Delete('categories/:id') @Roles('OWNER') @Menu('products')
+  @Delete('categories/:id') @Roles('OWNER', 'MANAGER') @Menu('products')
   deleteCategory(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     return this.catalog.deleteCategory(u.tid!, id);
   }
 
-  @Post('products') @Roles('OWNER') @Menu('products')
+  @Post('products') @Roles('OWNER', 'MANAGER') @Menu('products')
   createProduct(@CurrentUser() u: AuthUser, @Body() dto: ProductDto) {
     return this.catalog.createProduct(u.tid!, dto);
   }
   /** Ubah banyak menu sekaligus: Signature, habis/tersedia, atau pindah kategori. */
-  @Patch('products/bulk') @Roles('OWNER') @Menu('products')
+  @Patch('products/bulk') @Roles('OWNER', 'MANAGER') @Menu('products')
   bulk(@CurrentUser() u: AuthUser, @Body() dto: BulkProductDto) {
     return this.catalog.bulkUpdate(u.tid!, dto);
   }
-  @Patch('stock') @Roles('OWNER') @Menu('stock')
+  @Patch('stock') @Roles('OWNER', 'MANAGER', 'WAREHOUSE') @Menu('stock')
   stock(@CurrentUser() u: AuthUser, @Body() dto: StockDto) {
     return this.catalog.setStock(u.tid!, dto.items);
   }
-  @Patch('products/:id') @Roles('OWNER') @Menu('products')
+  @Patch('products/:id') @Roles('OWNER', 'MANAGER') @Menu('products')
   updateProduct(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: ProductPatchDto) {
     return this.catalog.updateProduct(u.tid!, id, dto);
   }
-  @Delete('products/:id') @Roles('OWNER') @Menu('products')
+  @Delete('products/:id') @Roles('OWNER', 'MANAGER') @Menu('products')
   deleteProduct(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     return this.catalog.deleteProduct(u.tid!, id);
   }
-  @Post('products/:id/image') @Roles('OWNER') @Menu('products')
+  @Post('products/:id/image') @Roles('OWNER', 'MANAGER') @Menu('products')
   @UseInterceptors(FileInterceptor('file', imageUpload))
   uploadImage(@CurrentUser() u: AuthUser, @Param('id') id: string, @UploadedFile() file?: Express.Multer.File) {
     if (!file) throw new BadRequestException('Pilih file foto dulu (maks. 2 MB)');
     return this.catalog.setImage(u.tid!, id, `/uploads/${file.filename}`);
   }
-  @Delete('products/:id/image') @Roles('OWNER') @Menu('products')
+  @Delete('products/:id/image') @Roles('OWNER', 'MANAGER') @Menu('products')
   removeImage(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     return this.catalog.setImage(u.tid!, id, null);
   }
-  @Put('products/:id/modifier-groups') @Roles('OWNER') @Menu('optset')
+  @Put('products/:id/modifier-groups') @Roles('OWNER', 'MANAGER') @Menu('optset')
   setGroups(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: GroupIdsDto) {
     return this.catalog.setProductGroups(u.tid!, id, dto.groupIds);
   }
 
-  @Post('modifier-groups') @Roles('OWNER') @Menu('optset')
+  @Post('modifier-groups') @Roles('OWNER', 'MANAGER') @Menu('optset')
   createGroup(@CurrentUser() u: AuthUser, @Body() dto: GroupDto) {
     return this.catalog.createGroup(u.tid!, dto);
   }
   /** Pasang satu grup opsi ke banyak menu sekaligus (menu yang tidak dipilih dilepas). */
-  @Put('modifier-groups/:id/products') @Roles('OWNER') @Menu('optset')
+  @Put('modifier-groups/:id/products') @Roles('OWNER', 'MANAGER') @Menu('optset')
   groupProducts(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: ProductIdsDto) {
     return this.catalog.setGroupProducts(u.tid!, id, dto.productIds);
   }
-  @Put('modifier-groups/:id') @Roles('OWNER') @Menu('optset')
+  @Put('modifier-groups/:id') @Roles('OWNER', 'MANAGER') @Menu('optset')
   updateGroup(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: GroupDto) {
     return this.catalog.updateGroup(u.tid!, id, dto);
   }
-  @Delete('modifier-groups/:id') @Roles('OWNER') @Menu('optset')
+  @Delete('modifier-groups/:id') @Roles('OWNER', 'MANAGER') @Menu('optset')
   deleteGroup(@CurrentUser() u: AuthUser, @Param('id') id: string) {
     return this.catalog.deleteGroup(u.tid!, id);
   }
