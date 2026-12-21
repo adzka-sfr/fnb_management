@@ -78,7 +78,7 @@ export class CatalogController {
 
   /** Data menu lengkap untuk layar kasir dan halaman kelola menu. */
   @Get()
-  @Menu('pos', 'products', 'optset', 'stock')
+  @Menu('pos', 'products', 'optset', 'stock', 'selforder')
   all(@CurrentUser() u: AuthUser) {
     return this.catalog.catalog(u.tid!, u.oid);
   }

@@ -44,10 +44,16 @@ const diff = computed(() => props.r.cash.difference);
     <div class="row"><span>Penjualan tunai</span><span>{{ num(r.cash.sales) }}</span></div>
     <div class="row"><span>Kas masuk</span><span>{{ num(r.cash.in) }}</span></div>
     <div class="row"><span>Kas keluar</span><span>-{{ num(r.cash.out) }}</span></div>
+    <div v-if="r.cash.overpayChange" class="row"><span>Kembalian lebih bayar non-tunai</span><span>-{{ num(r.cash.overpayChange) }}</span></div>
     <div v-if="!blind" class="row" style="font-weight: 700"><span>Seharusnya</span><span>{{ num(r.cash.expected) }}</span></div>
     <template v-if="r.cash.counted !== null">
       <div class="row"><span>Dihitung</span><span>{{ num(r.cash.counted) }}</span></div>
       <div class="row" style="font-weight: 700"><span>Selisih</span><span>{{ diff! > 0 ? '+' : diff! < 0 ? '-' : '' }}{{ num(Math.abs(diff ?? 0)) }}</span></div>
+    </template>
+    <template v-if="r.tips?.length">
+      <div class="hr" />
+      <div style="font-weight: 700">Tip (lebih bayar non-tunai)</div>
+      <div v-for="t in r.tips" :key="t.method" class="row"><span>{{ t.label }} ({{ t.count }}x)</span><span>{{ num(t.amount) }}</span></div>
     </template>
     <template v-if="r.moves.length">
       <div class="hr" />

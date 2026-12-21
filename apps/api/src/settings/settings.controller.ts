@@ -82,6 +82,8 @@ class BillingDto {
   @IsObject() methods: Record<string, boolean>;
   @IsOptional() @IsString() @Length(0, 200) transferInfo?: string;
   @IsOptional() @IsBoolean() requireRef?: boolean;
+  @IsOptional() @IsIn(['ask', 'tip', 'change', 'off']) overpay?: 'ask' | 'tip' | 'change' | 'off';
+  @IsOptional() @IsInt() @Min(0) @Max(10_000_000) overpayMax?: number;
 }
 
 class PasswordDto {
@@ -183,7 +185,8 @@ export class SettingsController {
       data: { taxRate: dto.taxRate, serviceRate: dto.serviceRate, roundTo: dto.roundTo, roundMode: dto.roundMode, requireShift: dto.requireShift },
     });
     const cur = await this.settings.getPayments(u.tid!);
-    await this.settings.set(u.tid!, 'payments', normalizePayments({ ...cur, methods: { ...cur.methods, ...dto.methods }, transferInfo: dto.transferInfo ?? cur.transferInfo, requireRef: dto.requireRef ?? cur.requireRef }));
+    await this.settings.set(u.tid!, 'payments', normalizePayments({ ...cur, methods: { ...cur.methods, ...dto.methods }, transferInfo: dto.transferInfo ?? cur.transferInfo, requireRef: dto.requireRef ?? cur.requireRef, overpay: dto.overpay ?? cur.overpay, overpayMax: dto.overpayMax ?? cur.overpayMax }));
+    this.rt.emit(u.oid, 'shift');
     this.rt.emit(u.oid, 'catalog');
     return this.billing(u);
   }

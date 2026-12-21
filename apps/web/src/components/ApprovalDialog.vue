@@ -22,7 +22,9 @@ function send() {
   pin.value = '';
 }
 function onKey(e: KeyboardEvent) {
-  if (mode.value !== 'pin' || (e.target as HTMLElement)?.tagName === 'INPUT') return;
+  // hanya saat dialog terbuka; jangan menahan ketikan di kolom isian mana pun (mis. info rekening transfer)
+  const el = e.target as HTMLElement | null;
+  if (!p.value || mode.value !== 'pin' || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el?.tagName ?? '') || el?.isContentEditable) return;
   if (/^\d$/.test(e.key)) press(e.key);
   else if (e.key === 'Backspace') press('back');
   else if (e.key === 'Enter') send();

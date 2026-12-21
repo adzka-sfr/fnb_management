@@ -66,11 +66,11 @@ const moreOn = computed(() => showMore.value || !s.me!.bottom.includes(current.v
 const notif = useNotif();
 const toast = useToast();
 const showBell = computed(() => s.canOpen('orders') || s.canOpen('accounts') || s.canOpen('pos') || s.canOpen('ingredients'));
-const notifCount = computed(() => notif.openOrders.length + notif.lockedStaff.length + notif.readyOrders.length + notif.lowIngredients.length);
+const notifCount = computed(() => notif.openOrders.length + notif.lockedStaff.length + notif.readyOrders.length + notif.lowIngredients.length + notif.tableRequests.length);
 watch(() => route.fullPath, () => showBell.value && notif.refresh(), { immediate: true });
 // realtime: lonceng diperbarui begitu ada kabar dari perangkat lain; polling 20 dtk sebagai cadangan
 connectRealtime();
-useLive(['notif', 'orders', 'ingredients'], () => showBell.value && notif.refresh());
+useLive(['notif', 'orders', 'ingredients', 'requests'], () => showBell.value && notif.refresh());
 async function markServed(id: string) {
   try {
     await api(`/orders/${id}/served`, { body: {} });
@@ -171,6 +171,13 @@ onBeforeUnmount(() => {
                 <span :style="{ width: '8px', height: '8px', borderRadius: '999px', background: live ? 'var(--success)' : 'var(--warn)' }" />{{ live ? 'Langsung' : 'Menyambung…' }}
               </span>
             </div>
+            <button v-for="t in notif.tableRequests" :key="t.id" style="width: 100%; text-align: left; display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; border: 0; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--accent) 8%, var(--surface))" @click="go('selforder')">
+              <span style="width: 10px; height: 10px; border-radius: 999px; margin-top: 6px; flex: none; background: var(--accent)" />
+              <span style="display: flex; flex-direction: column; gap: 2px">
+                <span style="font-weight: 600; font-size: 14px">Meja {{ t.tableName }}: {{ t.type === 'ORDER' ? 'pesanan baru' : t.type === 'PAYMENT' ? 'bukti bayar' : (t.note ?? 'panggil pelayan') }}</span>
+                <span class="num" style="font-size: 13px; color: var(--muted)">{{ clock(new Date(t.createdAt)) }}<template v-if="t.total"> · {{ rp(t.total) }}</template> · ketuk untuk menangani</span>
+              </span>
+            </button>
             <div v-for="o in notif.readyOrders" :key="o.id" style="display: flex; gap: 12px; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--success) 8%, var(--surface))">
               <span style="width: 10px; height: 10px; border-radius: 999px; flex: none; background: var(--success)" />
               <span style="display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0">

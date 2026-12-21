@@ -57,14 +57,22 @@ const modText = (it: Order['items'][number]) => it.modifiers.map((m) => (m.name 
     <div :style="{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: size + 1.5 + 'px' }"><span>TOTAL</span><span>{{ num(order.total) }}</span></div>
     <template v-if="d.showPayment && order.payments?.length">
       <template v-for="(p, i) in order.payments" :key="i">
-        <div style="display: flex; justify-content: space-between"><span>{{ p.label }}</span><span>{{ num(p.method === 'CASH' ? p.received : p.amount) }}</span></div>
+        <div style="display: flex; justify-content: space-between"><span>{{ p.label }}</span><span>{{ num(p.method === 'CASH' ? p.received : p.received || p.amount) }}</span></div>
         <div v-if="p.ref" style="padding-left: 10px; font-size: 0.92em">Ref: {{ p.ref }}</div>
+        <div v-if="p.tip" style="display: flex; justify-content: space-between; padding-left: 10px; font-size: 0.92em"><span>Tip / lebih bayar</span><span>{{ num(p.tip) }}</span></div>
       </template>
       <div v-if="order.payments.some((p) => p.change)" style="display: flex; justify-content: space-between"><span>Kembali</span><span>{{ num(order.payments.reduce((a, p) => a + p.change, 0)) }}</span></div>
     </template>
     <template v-else-if="order.payment && d.showPayment">
       <div style="display: flex; justify-content: space-between"><span>Tunai</span><span>{{ num(order.payment.received) }}</span></div>
       <div style="display: flex; justify-content: space-between"><span>Kembali</span><span>{{ num(order.payment.change) }}</span></div>
+    </template>
+    <template v-if="order.member">
+      <div style="border-top: 1px dashed #8a8a8a; margin: 8px 0" />
+      <div>Member: {{ order.member.name }}</div>
+      <div v-if="order.pointsUsed" style="display: flex; justify-content: space-between"><span>Poin ditukar</span><span>-{{ num(order.pointsUsed) }}</span></div>
+      <div v-if="order.pointsEarned" style="display: flex; justify-content: space-between"><span>Poin didapat</span><span>+{{ num(order.pointsEarned) }}</span></div>
+      <div style="display: flex; justify-content: space-between"><span>Sisa poin</span><span>{{ num(order.member.points) }}</span></div>
     </template>
     <div v-if="order.status === 'OPEN'" style="text-align: center; font-weight: 700">BELUM DIBAYAR</div>
     <div v-if="order.status === 'CANCELLED'" style="text-align: center; font-weight: 700">DIBATALKAN</div>

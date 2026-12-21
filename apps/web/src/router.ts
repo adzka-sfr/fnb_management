@@ -8,6 +8,9 @@ const router = createRouter({
   routes: [
     { path: '/login', name: 'login', component: () => import('./views/LoginView.vue'), meta: { public: true } },
     { path: '/aktivasi/:code', name: 'activate', component: () => import('./views/ActivateView.vue'), meta: { public: true } },
+    // tanpa login: layar pelanggan (layar kedua) dan menu pelanggan dari QR meja
+    { path: '/layar/:token', name: 'display', component: () => import('./views/CustomerDisplayView.vue'), meta: { public: true } },
+    { path: '/m/:token', name: 'guest', component: () => import('./views/GuestView.vue'), meta: { public: true } },
     { path: '/platform', name: 'platform', component: () => import('./views/PlatformView.vue') },
     {
       path: '/',
@@ -34,6 +37,8 @@ const router = createRouter({
         { path: 'kas', name: 'shift', component: () => import('./views/ShiftView.vue'), meta: { menu: 'shift' } },
         { path: 'laporan', name: 'reports', component: () => import('./views/ReportsView.vue'), meta: { menu: 'reports' } },
         { path: 'jejak-aktivitas', name: 'audit', component: () => import('./views/AuditView.vue'), meta: { menu: 'audit' } },
+        { path: 'member', name: 'members', component: () => import('./views/MembersView.vue'), meta: { menu: 'members' } },
+        { path: 'pesan-meja', name: 'selforder', component: () => import('./views/SelfOrderView.vue'), meta: { menu: 'selforder' } },
         { path: 'pengaturan/pajak', name: 'billing', component: () => import('./views/BillingView.vue'), meta: { menu: 'billing' } },
         { path: 'segera/:id', name: 'soon', component: () => import('./views/ComingSoonView.vue') },
       ],
@@ -45,7 +50,7 @@ const router = createRouter({
 export const ROUTE_OF: Record<string, string> = {
   pos: 'pos', orders: 'orders', summary: 'summary', products: 'products', optset: 'optset', navset: 'navset', outlet: 'outlet',
   theme: 'theme', receipt: 'receipt', accounts: 'accounts', devices: 'devices', profile: 'profile', security: 'security', ingredients: 'ingredients', stock: 'stock', kitchen: 'kitchen', tables: 'tables',
-  shift: 'shift', reports: 'reports', audit: 'audit', billing: 'billing',
+  shift: 'shift', reports: 'reports', audit: 'audit', billing: 'billing', members: 'members', selforder: 'selforder',
 };
 
 router.beforeEach(async (to) => {

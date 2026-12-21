@@ -21,18 +21,23 @@ class PaymentDto {
   @IsInt() @Min(0) @Max(1_000_000_000) received: number;
 }
 class PayLineDto {
-  @IsIn(['CASH', 'QRIS', 'DEBIT', 'CREDIT', 'TRANSFER', 'OTHER']) method: PayMethod;
+  @IsIn(['CASH', 'QRIS', 'DEBIT', 'CREDIT', 'TRANSFER', 'OTHER', 'POINTS']) method: PayMethod;
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) amount?: number;
   @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) received?: number;
   @IsOptional() @IsString() @Length(0, 60) ref?: string;
-}
-class PayDto {
-  @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) received?: number; // format lama
-  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(6) @ValidateNested({ each: true }) @Type(() => PayLineDto) payments?: PayLineDto[];
+  @IsOptional() @IsIn(['tip', 'change']) overpay?: 'tip' | 'change';
 }
 class ApprovalDto {
   @IsOptional() @IsString() @Length(4, 6) pin?: string;
   @IsOptional() @IsString() @Length(1, 200) password?: string;
+}
+class PayDto {
+  @IsOptional() @IsInt() @Min(0) @Max(1_000_000_000) received?: number; // format lama
+  @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(6) @ValidateNested({ each: true }) @Type(() => PayLineDto) payments?: PayLineDto[];
+  @IsOptional() @ValidateNested() @Type(() => ApprovalDto) approval?: ApprovalDto;
+}
+class MemberPickDto {
+  @IsOptional() @IsString() @Length(0, 36) memberId?: string | null;
 }
 class DiscountDto {
   @IsOptional() @IsInt() @Min(0) @Max(100) rate?: number;
@@ -60,6 +65,7 @@ class CreateOrderDto {
   @IsOptional() @IsArray() @ArrayMinSize(1) @ArrayMaxSize(6) @ValidateNested({ each: true }) @Type(() => PayLineDto) payments?: PayLineDto[];
   @IsOptional() @ValidateNested() @Type(() => DiscountDto) discount?: DiscountDto;
   @IsOptional() @ValidateNested() @Type(() => ApprovalDto) approval?: ApprovalDto;
+  @IsOptional() @IsString() @Length(0, 36) memberId?: string;
 }
 class CancelDto {
   @IsString() @Length(3, 255, { message: 'Tulis alasan pembatalan (minimal 3 huruf)' }) reason: string;
@@ -126,7 +132,13 @@ export class OrdersController {
   pay(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: PayDto) {
     const lines = dto.payments ?? (dto.received !== undefined ? [{ method: 'CASH' as const, received: dto.received }] : null);
     if (!lines) throw new BadRequestException('Pilih metode pembayaran');
-    return this.orders.pay(u, id, lines);
+    return this.orders.pay(u, id, lines, dto.approval);
+  }
+
+  /** Pasang/lepas member pada tagihan yang belum dibayar. */
+  @Post(':id/member') @HttpCode(200) @Menu('pos', 'orders')
+  member(@CurrentUser() u: AuthUser, @Param('id') id: string, @Body() dto: MemberPickDto) {
+    return this.orders.setMember(u, id, dto.memberId || null);
   }
 
   /** Open bill: tambah item ke pesanan yang belum dibayar. */

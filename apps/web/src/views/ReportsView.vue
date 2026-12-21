@@ -15,6 +15,7 @@ interface Report {
   byType: Record<'DINE_IN' | 'TAKE_AWAY', { count: number; total: number }>;
   topProducts: { name: string; qty: number; total: number }[];
   byCashier: { name: string; count: number; total: number }[];
+  overpay?: { count: number; tips: number; change: number; byMethod: { method: string; label: string; count: number; tips: number; change: number }[] };
 }
 
 const toast = useToast();
@@ -175,6 +176,12 @@ function exportCsv() {
             <div style="height: 8px; border-radius: 999px; background: var(--surface-2)"><div :style="{ height: '8px', borderRadius: '999px', background: 'var(--accent)', width: Math.max(2, (m.amount / methodTotal) * 100) + '%' }" /></div>
           </div>
           <p v-if="!data.byMethod.length" style="margin: 0; color: var(--muted); font-size: 14px">Belum ada data.</p>
+          <div v-if="data.overpay?.count" style="border-top: 1px dashed var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 4px">
+            <div style="font-weight: 700; font-size: 14px">Kelebihan bayar non-tunai · {{ data.overpay.count }}×</div>
+            <div class="num" style="display: flex; justify-content: space-between; font-size: 14px"><span>Jadi tip</span><b>{{ rp(data.overpay.tips) }}</b></div>
+            <div class="num" style="display: flex; justify-content: space-between; font-size: 14px"><span>Dikembalikan tunai dari laci</span><b>{{ rp(data.overpay.change) }}</b></div>
+            <div v-for="o in data.overpay.byMethod" :key="o.method" class="num" style="font-size: 12px; color: var(--muted)">{{ o.label }}: {{ o.count }}× · tip {{ rp(o.tips) }} · kembali {{ rp(o.change) }}</div>
+          </div>
         </section>
       </div>
 

@@ -51,6 +51,14 @@ export class SettingsService {
     return normalizePayments(await this.get<PaymentSetting>(tenantId, 'payments'));
   }
 
+  async getMembers(tenantId: string): Promise<MemberSetting> {
+    return normalizeMembers(await this.get<MemberSetting>(tenantId, 'members'));
+  }
+
+  async getTableOrder(tenantId: string): Promise<TableOrderSetting> {
+    return normalizeTableOrder(await this.get<TableOrderSetting>(tenantId, 'tableOrder'));
+  }
+
   async getReceipt(tenantId: string): Promise<ReceiptDesign> {
     const saved = await this.get<ReceiptDesign>(tenantId, 'receipt');
     if (saved) return normalizeReceipt(saved);
@@ -177,28 +185,78 @@ export function normalizeReceipt(raw: Partial<ReceiptDesign> | null | undefined,
 
 // ===== Metode pembayaran yang dipakai outlet =====
 export const PAY_METHODS = ['CASH', 'QRIS', 'DEBIT', 'CREDIT', 'TRANSFER', 'OTHER'] as const;
-export type PayMethod = (typeof PAY_METHODS)[number];
-export const PAY_LABEL: Record<PayMethod, string> = { CASH: 'Tunai', QRIS: 'QRIS', DEBIT: 'Kartu debit', CREDIT: 'Kartu kredit', TRANSFER: 'Transfer bank', OTHER: 'Lainnya' };
+/** POINTS = tukar poin member; tidak diatur di daftar metode, aktif bila fitur member menyala. */
+export type BaseMethod = (typeof PAY_METHODS)[number];
+export type PayMethod = BaseMethod | 'POINTS';
+export const PAY_LABEL: Record<PayMethod, string> = { CASH: 'Tunai', QRIS: 'QRIS', DEBIT: 'Kartu debit', CREDIT: 'Kartu kredit', TRANSFER: 'Transfer bank', OTHER: 'Lainnya', POINTS: 'Poin member' };
+/** Kelebihan bayar non-tunai: ask = kasir memilih per transaksi, tip = disimpan sebagai tip, change = dikembalikan tunai dari laci. */
+export type OverpayMode = 'ask' | 'tip' | 'change' | 'off';
 export interface PaymentSetting {
-  methods: Record<PayMethod, boolean>;
+  methods: Record<BaseMethod, boolean>;
   transferInfo: string; // mis. "BCA 123456 a.n. Kopi Senja", tampil di layar bayar
   qrisImage: string | null; // URL gambar QRIS statis
   requireRef: boolean; // wajib isi no. referensi untuk kartu/transfer
+  overpay: OverpayMode; // pelanggan membayar non-tunai lebih dari tagihan
+  overpayMax: number; // batas kelebihan (Rp) tanpa PIN manajer; 0 = tanpa batas
 }
 export const DEFAULT_PAYMENTS: PaymentSetting = {
   methods: { CASH: true, QRIS: true, DEBIT: true, CREDIT: false, TRANSFER: true, OTHER: false },
   transferInfo: '',
   qrisImage: null,
   requireRef: false,
+  overpay: 'ask',
+  overpayMax: 50000,
 };
 export function normalizePayments(raw: Partial<PaymentSetting> | null | undefined): PaymentSetting {
   const methods = { ...DEFAULT_PAYMENTS.methods };
   for (const m of PAY_METHODS) if (raw?.methods && typeof raw.methods[m] === 'boolean') methods[m] = raw.methods[m];
   methods.CASH = true; // tunai selalu ada
+  const max = Number(raw?.overpayMax ?? DEFAULT_PAYMENTS.overpayMax);
   return {
     methods,
     transferInfo: String(raw?.transferInfo ?? '').slice(0, 200),
     qrisImage: typeof raw?.qrisImage === 'string' && raw.qrisImage.startsWith('/uploads/') ? raw.qrisImage : null,
     requireRef: !!raw?.requireRef,
+    overpay: (['ask', 'tip', 'change', 'off'] as const).includes(raw?.overpay as OverpayMode) ? (raw!.overpay as OverpayMode) : DEFAULT_PAYMENTS.overpay,
+    overpayMax: Number.isFinite(max) ? Math.min(10_000_000, Math.max(0, Math.round(max))) : DEFAULT_PAYMENTS.overpayMax,
+  };
+}
+
+// ===== Member & poin =====
+export interface MemberSetting {
+  earnPer: number; // belanja Rp ini = 1 poin (dari total setelah diskon); 0 = tidak dapat poin
+  pointValue: number; // 1 poin = Rp ini saat ditukar
+  minRedeem: number; // poin minimal untuk mulai ditukar
+}
+export const DEFAULT_MEMBERS: MemberSetting = { earnPer: 10000, pointValue: 100, minRedeem: 10 };
+const intIn = (v: unknown, def: number, lo: number, hi: number) => {
+  const n = Number(v ?? def);
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : def;
+};
+export function normalizeMembers(raw: Partial<MemberSetting> | null | undefined): MemberSetting {
+  return {
+    earnPer: intIn(raw?.earnPer, DEFAULT_MEMBERS.earnPer, 0, 10_000_000),
+    pointValue: intIn(raw?.pointValue, DEFAULT_MEMBERS.pointValue, 1, 1_000_000),
+    minRedeem: intIn(raw?.minRedeem, DEFAULT_MEMBERS.minRedeem, 0, 1_000_000),
+  };
+}
+
+// ===== Pesan dari meja (QR) =====
+export interface TableOrderSetting {
+  enabled: boolean; // QR meja bisa dipakai pelanggan
+  mode: 'confirm' | 'auto'; // confirm = kasir/pelayan menerima dulu; auto = langsung masuk dapur
+  allowCall: boolean; // tombol panggil pelayan
+  allowProof: boolean; // pelanggan boleh unggah bukti bayar QRIS/transfer
+  welcome: string; // sapaan di halaman menu pelanggan
+}
+export const DEFAULT_TABLE_ORDER: TableOrderSetting = { enabled: true, mode: 'confirm', allowCall: true, allowProof: true, welcome: 'Silakan pilih menu, pesanan dikirim langsung ke kasir.' };
+export function normalizeTableOrder(raw: Partial<TableOrderSetting> | null | undefined): TableOrderSetting {
+  const b = (k: 'enabled' | 'allowCall' | 'allowProof') => (typeof raw?.[k] === 'boolean' ? raw[k] : DEFAULT_TABLE_ORDER[k]);
+  return {
+    enabled: b('enabled'),
+    mode: raw?.mode === 'auto' ? 'auto' : 'confirm',
+    allowCall: b('allowCall'),
+    allowProof: b('allowProof'),
+    welcome: String(raw?.welcome ?? DEFAULT_TABLE_ORDER.welcome).slice(0, 200),
   };
 }

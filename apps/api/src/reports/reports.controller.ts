@@ -89,7 +89,7 @@ export class SalesReportController {
         select: {
           createdAt: true, type: true, subtotal: true, discount: true, service: true, tax: true, rounding: true, total: true, cashierId: true,
           cashier: { select: { name: true } },
-          payments: { select: { method: true, amount: true } },
+          payments: { select: { method: true, amount: true, received: true, change: true, tip: true } },
           items: { select: { productId: true, name: true, qty: true, total: true } },
         },
       }),
@@ -105,6 +105,8 @@ export class SalesReportController {
     const cashiers = new Map<string, { name: string; count: number; total: number }>();
     const types = { DINE_IN: { count: 0, total: 0 }, TAKE_AWAY: { count: 0, total: 0 } };
     const sum = { orders: 0, items: 0, subtotal: 0, discount: 0, service: 0, tax: 0, rounding: 0, total: 0 };
+    // kelebihan bayar non-tunai: disimpan sebagai tip atau dikembalikan tunai
+    const overpay = { count: 0, tips: 0, change: 0, byMethod: new Map<string, { method: string; label: string; count: number; tips: number; change: number }>() };
     for (const o of orders) {
       sum.orders += 1;
       sum.subtotal += o.subtotal;
@@ -125,6 +127,16 @@ export class SalesReportController {
         m.count += 1;
         m.amount += p.amount;
         byMethod.set(p.method, m);
+        if (p.method !== 'CASH' && p.received > p.amount) {
+          const x = overpay.byMethod.get(p.method) ?? { method: p.method, label: m.label, count: 0, tips: 0, change: 0 };
+          x.count += 1;
+          x.tips += p.tip;
+          x.change += p.change;
+          overpay.byMethod.set(p.method, x);
+          overpay.count += 1;
+          overpay.tips += p.tip;
+          overpay.change += p.change;
+        }
       }
       for (const i of o.items) {
         if (i.qty <= 0) continue;
@@ -147,6 +159,7 @@ export class SalesReportController {
       byDay: [...byDay.values()],
       byHour,
       byMethod: [...byMethod.values()].sort((a, b) => b.amount - a.amount),
+      overpay: { count: overpay.count, tips: overpay.tips, change: overpay.change, byMethod: [...overpay.byMethod.values()] },
       byType: types,
       topProducts: top.slice(0, 20),
       byCashier: [...cashiers.values()].sort((a, b) => b.total - a.total),

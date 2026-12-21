@@ -1,19 +1,26 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onMounted, ref } from 'vue';
 import Icon from '../components/Icon.vue';
 import Toggle from '../components/Toggle.vue';
 import { api } from '../lib/api';
 import { calcTotals, rp } from '../lib/format';
-import type { PayMethod } from '../lib/types';
+import type { BaseMethod } from '../lib/types';
 import { PAY_ICON, PAY_ORDER, usePosConfig } from '../stores/posConfig';
 import { useSession } from '../stores/session';
 import { useToast } from '../stores/toast';
 
 interface Billing {
   taxRate: number; serviceRate: number; roundTo: number; roundMode: 'nearest' | 'down' | 'up'; requireShift: boolean;
-  methods: Record<PayMethod, boolean>; transferInfo: string; qrisImage: string | null; requireRef: boolean;
+  methods: Record<BaseMethod, boolean>; transferInfo: string; qrisImage: string | null; requireRef: boolean;
+  overpay: 'ask' | 'tip' | 'change' | 'off'; overpayMax: number;
 }
-const LABEL: Record<PayMethod, { label: string; hint: string }> = {
+const OVERPAY: { id: Billing['overpay']; label: string; hint: string }[] = [
+  { id: 'ask', label: 'Kasir memilih', hint: 'Tiap kali ada kelebihan, kasir memilih: simpan sebagai tip atau kembalikan tunai' },
+  { id: 'tip', label: 'Selalu jadi tip', hint: 'Kelebihan disimpan sebagai tip / pendapatan lain, laci tidak berkurang' },
+  { id: 'change', label: 'Selalu kembalikan tunai', hint: 'Kelebihan dikembalikan tunai dari laci kas' },
+  { id: 'off', label: 'Tidak boleh lebih', hint: 'Nominal non-tunai harus pas dengan tagihan' },
+];
+const LABEL: Record<BaseMethod, { label: string; hint: string }> = {
   CASH: { label: 'Tunai', hint: 'Selalu aktif' },
   QRIS: { label: 'QRIS', hint: 'QRIS statis: pelanggan memindai kode outlet, kasir mengonfirmasi dana masuk' },
   DEBIT: { label: 'Kartu debit', hint: 'Lewat mesin EDC bank' },
@@ -27,28 +34,38 @@ const pos = usePosConfig();
 const f = ref<Billing | null>(null);
 const saving = ref(false);
 const uploading = ref(false);
+const saved = ref('');
+const snap = (b: Billing | null) => (b ? JSON.stringify({ ...b, qrisImage: null }) : '');
+const dirty = computed(() => !!f.value && snap(f.value) !== saved.value);
 onMounted(async () => {
   try {
     f.value = await api<Billing>('/settings/billing');
+    saved.value = snap(f.value);
   } catch (e) {
     toast.err((e as Error).message);
   }
 });
+/** Sakelar dan pilihan langsung tersimpan begitu diubah (tidak perlu menekan Simpan). */
+async function autoSave() {
+  await nextTick();
+  await save(true);
+}
 
 // contoh perhitungan: 2 menu Rp 25.000 + Rp 18.000
 const sample = computed(() => (f.value ? calcTotals([{ unit: 25000, qty: 2 }, { unit: 18000, qty: 1 }], { taxRate: Number(f.value.taxRate) || 0, serviceRate: Number(f.value.serviceRate) || 0, roundTo: f.value.roundTo, roundMode: f.value.roundMode }) : null));
 
-async function save() {
+async function save(quiet = false) {
   if (!f.value) return;
   saving.value = true;
   try {
     const b = f.value;
     f.value = await api<Billing>('/settings/billing', {
       method: 'PUT',
-      body: { taxRate: Number(b.taxRate), serviceRate: Number(b.serviceRate), roundTo: b.roundTo, roundMode: b.roundMode, requireShift: b.requireShift, methods: b.methods, transferInfo: b.transferInfo, requireRef: b.requireRef },
+      body: { taxRate: Number(b.taxRate), serviceRate: Number(b.serviceRate), roundTo: b.roundTo, roundMode: b.roundMode, requireShift: b.requireShift, methods: b.methods, transferInfo: b.transferInfo, requireRef: b.requireRef, overpay: b.overpay, overpayMax: Number(b.overpayMax) || 0 },
     });
+    saved.value = snap(f.value);
     await Promise.all([s.loadMe(), pos.load()]);
-    toast.ok('Pengaturan pajak & pembayaran disimpan');
+    toast.ok(quiet ? 'Tersimpan' : 'Pengaturan pajak & pembayaran disimpan');
   } catch (e) {
     toast.err((e as Error).message);
   } finally {
@@ -91,7 +108,7 @@ async function removeQris() {
       <h1 class="page-title">Pajak, service & bayar</h1>
       <p class="page-sub">Pajak restoran (PBJT/PB1), service charge, pembulatan total, kewajiban buka kas, dan metode bayar yang diterima outlet.</p>
     </div>
-    <form v-if="f" class="sum-cols" @submit.prevent="save">
+    <form v-if="f" class="sum-cols" @submit.prevent="save()">
       <div style="display: flex; flex-direction: column; gap: 16px">
         <section class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
           <h2 style="margin: 0; font-size: 16px; font-weight: 700">Pajak & service</h2>
@@ -105,10 +122,10 @@ async function removeQris() {
         <section class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 14px">
           <h2 style="margin: 0; font-size: 16px; font-weight: 700">Pembulatan total</h2>
           <div role="radiogroup" aria-label="Bulatkan ke" style="display: flex; gap: 6px; flex-wrap: wrap">
-            <button v-for="v in [0, 100, 500, 1000]" :key="v" type="button" role="radio" :aria-checked="f.roundTo === v" class="press num" :style="{ minHeight: '40px', padding: '0 14px', borderRadius: '999px', border: '1.5px solid ' + (f.roundTo === v ? 'var(--accent)' : 'var(--border)'), background: f.roundTo === v ? 'var(--accent-soft)' : 'var(--surface)', fontWeight: 700, fontSize: '13px' }" @click="f.roundTo = v">{{ v ? 'Rp ' + v.toLocaleString('id-ID') : 'Tanpa pembulatan' }}</button>
+            <button v-for="v in [0, 100, 500, 1000]" :key="v" type="button" role="radio" :aria-checked="f.roundTo === v" class="press num" :style="{ minHeight: '40px', padding: '0 14px', borderRadius: '999px', border: '1.5px solid ' + (f.roundTo === v ? 'var(--accent)' : 'var(--border)'), background: f.roundTo === v ? 'var(--accent-soft)' : 'var(--surface)', fontWeight: 700, fontSize: '13px' }" @click="f.roundTo = v; autoSave()">{{ v ? 'Rp ' + v.toLocaleString('id-ID') : 'Tanpa pembulatan' }}</button>
           </div>
           <div v-if="f.roundTo" role="radiogroup" aria-label="Arah pembulatan" style="display: flex; gap: 6px; flex-wrap: wrap">
-            <button v-for="m in (['nearest', 'down', 'up'] as const)" :key="m" type="button" role="radio" :aria-checked="f.roundMode === m" class="press" :style="{ minHeight: '40px', padding: '0 14px', borderRadius: '999px', border: '1.5px solid ' + (f.roundMode === m ? 'var(--accent)' : 'var(--border)'), background: f.roundMode === m ? 'var(--accent-soft)' : 'var(--surface)', fontWeight: 600, fontSize: '13px' }" @click="f.roundMode = m">{{ m === 'nearest' ? 'Terdekat' : m === 'down' ? 'Selalu ke bawah' : 'Selalu ke atas' }}</button>
+            <button v-for="m in (['nearest', 'down', 'up'] as const)" :key="m" type="button" role="radio" :aria-checked="f.roundMode === m" class="press" :style="{ minHeight: '40px', padding: '0 14px', borderRadius: '999px', border: '1.5px solid ' + (f.roundMode === m ? 'var(--accent)' : 'var(--border)'), background: f.roundMode === m ? 'var(--accent-soft)' : 'var(--surface)', fontWeight: 600, fontSize: '13px' }" @click="f.roundMode = m; autoSave()">{{ m === 'nearest' ? 'Terdekat' : m === 'down' ? 'Selalu ke bawah' : 'Selalu ke atas' }}</button>
           </div>
         </section>
 
@@ -120,7 +137,7 @@ async function removeQris() {
               <div style="font-weight: 700; font-size: 14px">{{ LABEL[m].label }}</div>
               <div style="font-size: 12px; color: var(--muted)">{{ LABEL[m].hint }}</div>
             </div>
-            <Toggle v-model="f.methods[m]" :disabled="m === 'CASH'" :label="'Terima ' + LABEL[m].label" />
+            <Toggle v-model="f.methods[m]" :disabled="m === 'CASH'" :label="'Terima ' + LABEL[m].label" @update:model-value="autoSave" />
           </div>
           <div v-if="f.methods.QRIS" style="display: flex; gap: 14px; align-items: center; flex-wrap: wrap; padding: 12px; border-radius: 12px; background: var(--surface-2)">
             <img v-if="f.qrisImage" :src="f.qrisImage" alt="QRIS outlet" style="width: 120px; height: 120px; object-fit: contain; background: #fff; border-radius: 10px" />
@@ -134,7 +151,21 @@ async function removeQris() {
             </div>
           </div>
           <label v-if="f.methods.TRANSFER" class="field">Info rekening transfer<textarea v-model="f.transferInfo" class="input" rows="2" maxlength="200" placeholder="BCA 1234567890 a.n. Kopi Senja" style="min-height: 64px; padding-top: 10px" /></label>
-          <label style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600">Wajib isi no. referensi untuk kartu & transfer<Toggle v-model="f.requireRef" label="Wajib isi no. referensi" /></label>
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 14px; font-weight: 600">Wajib isi no. referensi untuk kartu & transfer<Toggle v-model="f.requireRef" label="Wajib isi no. referensi" @update:model-value="autoSave" /></div>
+        </section>
+
+        <section class="card" style="padding: 20px; display: flex; flex-direction: column; gap: 12px">
+          <div>
+            <h2 style="margin: 0; font-size: 16px; font-weight: 700">Kelebihan bayar non-tunai</h2>
+            <p style="margin: 4px 0 0; font-size: 13px; color: var(--muted)">Pelanggan yang bayar QRIS, kartu, atau transfer kadang membulatkan ke atas (mis. tagihan Rp 47.300 dibayar Rp 50.000). Atur apa yang terjadi dengan kelebihannya. Semua kelebihan tercatat di laporan shift, Laporan, dan Jejak aktivitas.</p>
+          </div>
+          <div role="radiogroup" aria-label="Kelebihan bayar" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px">
+            <button v-for="o in OVERPAY" :key="o.id" type="button" role="radio" :aria-checked="f.overpay === o.id" class="press" :style="{ textAlign: 'left', padding: '10px 12px', borderRadius: '12px', border: '1.5px solid ' + (f.overpay === o.id ? 'var(--accent)' : 'var(--border)'), background: f.overpay === o.id ? 'var(--accent-soft)' : 'var(--surface)', display: 'flex', flexDirection: 'column', gap: '2px' }" @click="f.overpay = o.id; autoSave()">
+              <b style="font-size: 14px">{{ o.label }}</b><span style="font-size: 12px; color: var(--muted)">{{ o.hint }}</span>
+            </button>
+          </div>
+          <label v-if="f.overpay !== 'off'" class="field">Batas kelebihan tanpa PIN manajer (Rp, 0 = tanpa batas)<input v-model.number="f.overpayMax" class="input num" type="number" min="0" step="1000" /></label>
+          <p v-if="f.overpay !== 'off'" style="margin: 0; font-size: 13px; color: var(--muted)">Kelebihan di atas batas ini perlu PIN manajer atau kata sandi pemilik, supaya tidak ada "tip" yang tidak wajar.</p>
         </section>
 
         <section class="card" style="padding: 20px; display: flex; align-items: center; gap: 12px">
@@ -142,7 +173,7 @@ async function removeQris() {
             <div style="font-weight: 700">Wajib buka kas sebelum menerima pembayaran</div>
             <div style="font-size: 13px; color: var(--muted)">Kasir harus mengisi modal awal di menu Kas & shift dulu. Disarankan aktif supaya setiap rupiah tercatat per shift.</div>
           </div>
-          <Toggle v-model="f.requireShift" label="Wajib buka kas" />
+          <Toggle v-model="f.requireShift" label="Wajib buka kas" @update:model-value="autoSave" />
         </section>
       </div>
 
@@ -156,7 +187,8 @@ async function removeQris() {
           <div v-if="sample.rounding" class="num row"><span>Pembulatan</span><span>{{ sample.rounding > 0 ? '' : '− ' }}{{ rp(Math.abs(sample.rounding)) }}</span></div>
           <div class="num row" style="font-weight: 800; font-size: 18px; border-top: 1px dashed var(--border); padding-top: 6px"><span>Total</span><span>{{ rp(sample.total) }}</span></div>
         </section>
-        <button class="btn btn-primary press" style="min-height: 52px; border-radius: 14px" :disabled="saving">{{ saving ? 'Menyimpan…' : 'Simpan' }}</button>
+        <p style="margin: 0; font-size: 13px; color: var(--muted)">Sakelar dan pilihan langsung tersimpan. Angka dan teks disimpan dengan tombol di bawah.</p>
+        <button class="btn btn-primary press" style="min-height: 52px; border-radius: 14px" :disabled="saving || !dirty">{{ saving ? 'Menyimpan…' : dirty ? 'Simpan perubahan' : 'Semua sudah tersimpan' }}</button>
       </aside>
     </form>
   </div>

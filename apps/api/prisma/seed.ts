@@ -90,8 +90,8 @@ async function main() {
       update: { name: f.name, stage: f.stage, core: !!f.core, description: f.description },
     });
   }
-  // paket contoh berisi fitur Tahap 1 dan Tahap 2 yang sudah dibangun
-  const stage1 = FEATURES.filter((f) => f.stage <= 2).map((f) => f.code);
+  // paket contoh berisi fitur Tahap 1 sampai 3 yang sudah dibangun
+  const stage1 = FEATURES.filter((f) => f.stage <= 3).map((f) => f.code);
   const plan = await prisma.plan.upsert({ where: { code: 'starter' }, create: { code: 'starter', name: 'Starter', priceMonth: 0 }, update: {} });
   for (const code of stage1) {
     await prisma.planFeature.upsert({ where: { planId_featureCode: { planId: plan.id, featureCode: code } }, create: { planId: plan.id, featureCode: code }, update: {} });
@@ -125,6 +125,7 @@ async function main() {
   await prisma.user.create({ data: { tenantId: tenant.id, outletId: outlet.id, name: 'Bayu Dapur', pinHash: await pin('2468'), role: 'KITCHEN' } });
   await seedStage2Staff(tenant.id, outlet.id);
   await seedIngredients(outlet.id, tenant.id);
+  await seedMembers(tenant.id);
 
   const catId: Record<string, string> = {};
   for (const [i, [k, name, icon]] of CATS.entries()) {
@@ -262,7 +263,21 @@ async function seedStage2Staff(tenantId: string, outletId: string) {
   }
 }
 
+/** Member contoh (hanya bila belum ada member sama sekali). */
+async function seedMembers(tenantId: string) {
+  if (await prisma.member.count({ where: { tenantId } })) return;
+  const rows: [string, string, number, number, number][] = [
+    ['Andi Pratama', '081234567801', 125, 1_350_000, 14],
+    ['Bunga Lestari', '081234567802', 48, 520_000, 6],
+    ['Citra Maharani', '081234567803', 9, 98_000, 1],
+  ];
+  for (const [name, phone, points, totalSpent, visits] of rows) {
+    await prisma.member.create({ data: { tenantId, name, phone, points, totalSpent, visits, lastVisit: new Date(Date.now() - visits * 86_400_000) } });
+  }
+}
+
 async function upgradeExisting(tenantId: string) {
+  await seedMembers(tenantId);
   const outlet = await prisma.outlet.findFirst({ where: { tenantId }, orderBy: { createdAt: 'asc' } });
   if (outlet) await seedTables(outlet.id);
   if (outlet) await seedIngredients(outlet.id, tenantId);

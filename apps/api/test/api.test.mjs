@@ -77,7 +77,7 @@ test('PIN salah 5 kali mengunci akun sementara', async () => {
 
 test('kasir hanya melihat menu yang diizinkan dan tidak bisa kelola menu', async () => {
   const me = await call('/auth/me', { token: kasir });
-  assert.deepEqual(me.data.nav.map((n) => n.id), ['pos', 'orders', 'shift', 'inventory', 'summary']);
+  assert.deepEqual(me.data.nav.map((n) => n.id), ['pos', 'orders', 'shift', 'inventory', 'selforder', 'members', 'summary']);
   assert.equal((await call('/catalog/categories', { token: kasir, body: { name: 'X' } })).status, 403);
   assert.equal((await call('/settings/theme', { token: kasir, method: 'PUT', body: { mode: 'dark', accent: '#000000', font: 'inter' } })).status, 403);
 });
@@ -387,7 +387,7 @@ const espressoId = async () => (await call('/catalog', { token: kasir })).data.p
 const baseBilling = async () => (await call('/settings/billing', { token: owner })).data;
 async function putBilling(patch) {
   const cur = await baseBilling();
-  const body = { taxRate: cur.taxRate, serviceRate: cur.serviceRate, roundTo: cur.roundTo, roundMode: cur.roundMode, requireShift: cur.requireShift, methods: cur.methods, transferInfo: cur.transferInfo, requireRef: cur.requireRef, ...patch };
+  const body = { taxRate: cur.taxRate, serviceRate: cur.serviceRate, roundTo: cur.roundTo, roundMode: cur.roundMode, requireShift: cur.requireShift, methods: cur.methods, transferInfo: cur.transferInfo, requireRef: cur.requireRef, overpay: cur.overpay, overpayMax: cur.overpayMax, ...patch };
   const r = await call('/settings/billing', { token: owner, method: 'PUT', body });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   return r.data;
@@ -412,7 +412,7 @@ test('Tahap 2: pajak, service charge, dan pembulatan dihitung di server', async 
 });
 
 test('Tahap 2: bayar campuran QRIS + tunai, metode nonaktif ditolak', async () => {
-  await putBilling({ methods: { CASH: true, QRIS: true, DEBIT: true, CREDIT: false, TRANSFER: true, OTHER: false } });
+  await putBilling({ methods: { CASH: true, QRIS: true, DEBIT: true, CREDIT: false, TRANSFER: true, OTHER: false }, overpay: 'off', requireRef: false });
   const o = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 2 }] } });
   const total = o.data.total;
   assert.equal((await call(`/orders/${o.data.id}/pay`, { token: kasir, body: { payments: [{ method: 'CREDIT', amount: total }] } })).status, 400, 'kartu kredit nonaktif');
@@ -425,6 +425,7 @@ test('Tahap 2: bayar campuran QRIS + tunai, metode nonaktif ditolak', async () =
   const cash = p.data.payments.find((x) => x.method === 'CASH');
   assert.equal(cash.amount, total - 20000);
   assert.equal(cash.change, 50000 - (total - 20000));
+  await putBilling({ overpay: 'ask' });
 });
 
 test('Tahap 2: open bill tambah item, void dan diskon perlu PIN manajer, tercatat di jejak aktivitas', async () => {
@@ -522,4 +523,156 @@ test('Tahap 2: peran manajer, pelayan, gudang punya menu sendiri', async () => {
   const g = await ids(gudang);
   assert.deepEqual(g.filter((x) => !['inventory'].includes(x)).sort(), ['ingredients', 'opname', 'stock', 'supplier'].filter((x) => g.includes(x)).sort());
   assert.equal((await call('/orders', { token: gudang, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 1 }] } })).status, 403);
+});
+
+// ---------------- Tahap 3 ----------------
+async function form(path, { token, fields, file }) {
+  const fd = new FormData();
+  for (const [k, v] of Object.entries(fields)) fd.append(k, String(v));
+  if (file) fd.append('file', new Blob([file], { type: 'image/png' }), 'bukti.png');
+  const res = await fetch(B + path, { method: 'POST', headers: token ? { authorization: `Bearer ${token}` } : {}, body: fd });
+  const text = await res.text();
+  return { status: res.status, data: text ? JSON.parse(text) : null };
+}
+// PNG 1x1 yang sah
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
+
+test('Tahap 3: saklar wajib buka kas tersimpan dan kasir ditolak bayar sebelum buka kas', async () => {
+  await putBilling({ requireShift: true });
+  assert.equal((await baseBilling()).requireShift, true);
+  const open = await call('/shifts/current', { token: kasir });
+  if (open.data.shift) await call('/shifts/current/close', { token: kasir, body: { countedCash: open.data.cash?.expected ?? 0 } });
+  const o = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 1 }], payment: { method: 'CASH', received: 100000 } } });
+  assert.equal(o.status, 400, 'bayar ditolak sebelum kas dibuka');
+  await putBilling({ requireShift: false });
+  assert.equal((await baseBilling()).requireShift, false);
+});
+
+test('Tahap 3: non-tunai lebih dari total jadi tip atau kembali tunai, batas perlu PIN', async () => {
+  await putBilling({ methods: { CASH: true, QRIS: true, DEBIT: true, CREDIT: true, TRANSFER: true, OTHER: false }, overpay: 'ask', overpayMax: 5000, requireRef: false });
+  const mk = async () => (await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 1 }] } })).data;
+  const a = await mk();
+  const tip = await call(`/orders/${a.id}/pay`, { token: kasir, body: { payments: [{ method: 'QRIS', amount: a.total + 2000, overpay: 'tip' }] } });
+  assert.equal(tip.status, 200, JSON.stringify(tip.data));
+  assert.equal(tip.data.payments[0].amount, a.total);
+  assert.equal(tip.data.payments[0].tip, 2000);
+  const b = await mk();
+  const ch = await call(`/orders/${b.id}/pay`, { token: kasir, body: { payments: [{ method: 'TRANSFER', amount: b.total + 3000, overpay: 'change' }] } });
+  assert.equal(ch.status, 200, JSON.stringify(ch.data));
+  assert.equal(ch.data.payments[0].change, 3000);
+  const c = await mk();
+  const big = await call(`/orders/${c.id}/pay`, { token: kasir, body: { payments: [{ method: 'DEBIT', amount: c.total + 10000, overpay: 'tip' }] } });
+  assert.equal(big.status, 403);
+  assert.equal(big.data.code, 'APPROVAL_REQUIRED');
+  const ok = await call(`/orders/${c.id}/pay`, { token: kasir, body: { payments: [{ method: 'DEBIT', amount: c.total + 10000, overpay: 'tip' }], approval: { pin: '9999' } } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  await putBilling({ overpay: 'tip' });
+  const d = await mk();
+  const forced = await call(`/orders/${d.id}/pay`, { token: kasir, body: { payments: [{ method: 'QRIS', amount: d.total + 1000, overpay: 'change' }] } });
+  assert.equal(forced.data.payments[0].tip, 1000, 'pemilik memilih selalu tip');
+  const rep = await call('/reports/sales', { token: owner });
+  assert.ok(rep.data.overpay.count >= 4);
+  assert.ok(rep.data.overpay.change >= 3000);
+  await putBilling({ overpay: 'ask', overpayMax: 50000 });
+});
+
+test('Tahap 3: member mendapat poin, menukar poin, dan poin kembali saat batal', async () => {
+  const phone = '0812' + String(Date.now()).slice(-8);
+  const m = await call('/members', { token: kasir, body: { name: 'Uji Member', phone } });
+  assert.equal(m.status, 201, JSON.stringify(m.data));
+  assert.equal((await call('/members', { token: kasir, body: { name: 'Dobel', phone } })).status, 400, 'nomor HP sama ditolak');
+  await call('/members/settings', { token: owner, method: 'PUT', body: { earnPer: 10000, pointValue: 100, minRedeem: 10 } });
+  const o = await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', memberId: m.data.id, items: [{ productId: await espressoId(), qty: 3 }], payment: { method: 'CASH', received: 200000 } } });
+  assert.equal(o.status, 201, JSON.stringify(o.data));
+  const earned = Math.floor(o.data.total / 10000);
+  assert.equal(o.data.pointsEarned, earned);
+  assert.equal(o.data.member.id, m.data.id);
+  const after = (await call(`/members/${m.data.id}`, { token: kasir })).data;
+  assert.equal(after.points, earned);
+  assert.equal(after.visits, 1);
+  // tukar poin: harus kelipatan nilai poin dan ≥ minimal
+  await call(`/members/${m.data.id}/points`, { token: owner, body: { delta: 100, note: 'bonus uji' } });
+  const o2 = (await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', memberId: m.data.id, items: [{ productId: await espressoId(), qty: 1 }] } })).data;
+  assert.equal((await call(`/orders/${o2.id}/pay`, { token: kasir, body: { payments: [{ method: 'POINTS', amount: 500 }, { method: 'CASH', received: 100000 }] } })).status, 400, 'di bawah minimal tukar');
+  const p = await call(`/orders/${o2.id}/pay`, { token: kasir, body: { payments: [{ method: 'POINTS', amount: 2000 }, { method: 'CASH', received: 100000 }] } });
+  assert.equal(p.status, 200, JSON.stringify(p.data));
+  assert.equal(p.data.pointsUsed, 20);
+  const mid = (await call(`/members/${m.data.id}`, { token: kasir })).data.points;
+  assert.equal(mid, earned + 100 - 20 + p.data.pointsEarned);
+  await call(`/orders/${o2.id}/cancel`, { token: owner, body: { reason: 'uji batal member' } });
+  assert.equal((await call(`/members/${m.data.id}`, { token: kasir })).data.points, earned + 100);
+  // tanpa member, bayar poin ditolak
+  const o3 = (await call('/orders', { token: kasir, body: { type: 'TAKE_AWAY', items: [{ productId: await espressoId(), qty: 1 }] } })).data;
+  assert.equal((await call(`/orders/${o3.id}/pay`, { token: kasir, body: { payments: [{ method: 'POINTS', amount: 1000 }, { method: 'CASH', received: 100000 }] } })).status, 400);
+  await call(`/orders/${o3.id}/cancel`, { token: owner, body: { reason: 'uji' } });
+});
+
+test('Tahap 3: layar pelanggan tersambung dengan token dan bisa dicabut', async () => {
+  const d = await call('/displays', { token: kasir, body: { name: 'Layar uji' } });
+  assert.equal(d.status, 201, JSON.stringify(d.data));
+  assert.equal((await call(`/displays/${d.data.id}/state`, { token: kasir, body: { kind: 'cart', lines: [{ name: 'Espresso', qty: 1, total: 18000 }], total: 18000 } })).status, 200);
+  const c = await call(`/displays/connect/${d.data.token}`);
+  assert.equal(c.status, 200, JSON.stringify(c.data));
+  assert.equal(c.data.state.kind, 'cart');
+  assert.equal((await call(`/displays/connect/${d.data.token}/confirm`, { body: {} })).status, 200);
+  assert.equal((await call(`/displays/${d.data.id}`, { token: kasir, method: 'DELETE' })).status, 200);
+  assert.equal((await call(`/displays/connect/${d.data.token}`)).status, 404);
+});
+
+test('Tahap 3: pesan dari QR meja, panggil pelayan, bukti bayar diverifikasi kasir', async () => {
+  const qr = await call('/table-order/qr', { token: owner });
+  assert.equal(qr.status, 200, JSON.stringify(qr.data));
+  const t = qr.data.tables.find((x) => x.active);
+  assert.ok(t?.token);
+  assert.equal((await call('/table-order/qr', { token: kasir })).status, 403);
+  const set = (await call('/table-order/settings', { token: owner })).data;
+  await call('/table-order/settings', { token: owner, method: 'PUT', body: { ...set, enabled: true, mode: 'confirm', allowCall: true, allowProof: true } });
+  const g = await call(`/guest/${t.token}`);
+  assert.equal(g.status, 200, JSON.stringify(g.data));
+  assert.ok(g.data.catalog.products.length > 0);
+  assert.equal(g.data.catalog.products[0].stock, undefined, 'stok tidak dibocorkan ke tamu');
+  assert.equal((await call('/guest/tokenpalsu123')).status, 404);
+  const esp = await espressoId();
+  const ord = await call(`/guest/${t.token}/order`, { body: { items: [{ productId: esp, qty: 2 }], guestName: 'Tamu Uji' } });
+  assert.equal(ord.status, 200, JSON.stringify(ord.data));
+  assert.equal((await call(`/guest/${t.token}/order`, { body: { items: [{ productId: esp, qty: 1 }] } })).status, 429, 'kirim beruntun ditahan');
+  const reqs = await call('/table-order/requests', { token: kasir });
+  const r = reqs.data.fresh.find((x) => x.type === 'ORDER' && x.tableName === t.name);
+  assert.ok(r, 'permintaan pesanan masuk ke kasir');
+  const acc = await call(`/table-order/requests/${r.id}/accept`, { token: kasir, body: {} });
+  assert.equal(acc.status, 200, JSON.stringify(acc.data));
+  assert.equal(acc.data.status, 'DONE');
+  assert.ok(!(await call('/table-order/requests', { token: kasir })).data.fresh.some((x) => x.id === r.id), 'pindah ke riwayat');
+  const st = (await call(`/guest/${t.token}/state`)).data;
+  const bill = st.bills.find((b) => b.status === 'OPEN');
+  assert.ok(bill, 'tagihan terbuka tampil di HP tamu');
+  for (const old of (await call('/table-order/requests', { token: kasir })).data.fresh.filter((x) => x.type === 'CALL' && x.tableName === t.name)) {
+    await call(`/table-order/requests/${old.id}/accept`, { token: kasir, body: {} }); // sisa uji sebelumnya
+  }
+  const call1 = await call(`/guest/${t.token}/call`, { body: { kind: 'waiter' } });
+  assert.equal(call1.status, 200, JSON.stringify(call1.data));
+  const notif = await call('/notifications', { token: kasir });
+  assert.ok(notif.data.tableRequests.some((x) => x.type === 'CALL'));
+  const low = await form(`/guest/${t.token}/proof`, { fields: { orderId: bill.id, method: 'QRIS', amount: bill.total - 1000 }, file: PNG });
+  assert.equal(low.status, 400, 'nominal kurang ditolak');
+  const proof = await form(`/guest/${t.token}/proof`, { fields: { orderId: bill.id, method: 'QRIS', amount: bill.total }, file: PNG });
+  assert.equal(proof.status, 200, JSON.stringify(proof.data));
+  const pay = (await call('/table-order/requests', { token: kasir })).data.fresh.find((x) => x.type === 'PAYMENT' && x.orderId === bill.id);
+  assert.ok(pay?.imageUrl, 'foto bukti tampil di kasir');
+  const rej = await call(`/table-order/requests/${pay.id}/reject`, { token: kasir, body: { reason: 'dana belum masuk' } });
+  assert.equal(rej.status, 200);
+  await new Promise((r) => setTimeout(r, 10_200)); // jeda anti-spam kirim bukti
+  const proof2 = await form(`/guest/${t.token}/proof`, { fields: { orderId: bill.id, method: 'QRIS', amount: bill.total }, file: PNG });
+  assert.equal(proof2.status, 200, JSON.stringify(proof2.data));
+  const pay2 = (await call('/table-order/requests', { token: kasir })).data.fresh.find((x) => x.type === 'PAYMENT' && x.orderId === bill.id);
+  const ok = await call(`/table-order/requests/${pay2.id}/accept`, { token: kasir, body: { ref: 'UJI123' } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.data));
+  const final = (await call(`/guest/${t.token}/state`)).data.bills.find((b) => b.id === bill.id);
+  assert.equal(final.status, 'PAID');
+  const callReq = (await call('/table-order/requests', { token: kasir })).data.fresh.find((x) => x.type === 'CALL' && x.tableName === t.name);
+  assert.equal((await call(`/table-order/requests/${callReq.id}/accept`, { token: kasir, body: {} })).data.status, 'DONE');
+  // QR diganti: kode lama tidak berlaku
+  const rot = await call(`/table-order/qr/${t.id}`, { token: owner, body: {} });
+  assert.notEqual(rot.data.token, t.token);
+  assert.equal((await call(`/guest/${t.token}`)).status, 404);
 });

@@ -47,6 +47,7 @@ enum PaymentMethod {
   TRANSFER
   QRIS
   OTHER
+  POINTS // tukar poin member
 }
 
 enum CashMoveType {
@@ -232,6 +233,10 @@ model Order {
   kitchenDoneAt   DateTime? // dapur menandai pesanan selesai dibuat
   tableReleasedAt DateTime? // meja dikosongkan (pelanggan sudah pergi)
   servedAt        DateTime? // pelayan sudah mengantar pesanan ke meja
+  memberId        String?     @db.Char(36) // pelanggan member (poin)
+  pointsEarned    Int         @default(0) // poin yang didapat dari pesanan ini (diberikan saat lunas)
+  pointsUsed      Int         @default(0) // poin yang ditukar sebagai pembayaran
+  source          String      @default("POS") @db.VarChar(10) // POS = kasir, TABLE = pesan sendiri dari meja
   createdAt       DateTime    @default(now())
   paidAt          DateTime?
   cancelledAt     DateTime?
@@ -242,9 +247,11 @@ model Order {
   cashier  User        @relation("cashier", fields: [cashierId], references: [id])
   items    OrderItem[]
   payments Payment[]
+  member   Member?     @relation(fields: [memberId], references: [id])
 
   @@unique([outletId, no])
   @@index([outletId, createdAt])
+  @@index([memberId])
 }
 
 model OrderItem {
@@ -285,7 +292,8 @@ model Payment {
   method    PaymentMethod
   amount    Int // yang dipakai untuk tagihan
   received  Int // uang diterima
-  change    Int
+  change    Int // kembalian tunai dari laci (juga untuk kelebihan non-tunai yang dikembalikan tunai)
+  tip       Int           @default(0) // kelebihan bayar non-tunai yang disimpan (tip / dibulatkan pelanggan)
   ref       String?       @db.VarChar(60) // no. referensi kartu/transfer
   shiftId   String?       @db.Char(36)
   userId    String?       @db.Char(36)
@@ -313,6 +321,7 @@ model DiningTable {
   h         Int?
   shape     String    @default("rect") @db.VarChar(10) // rect | round
   rotation  Int       @default(0)
+  qrToken   String?   @unique @db.VarChar(40) // kode QR untuk pesan sendiri dari meja
   deletedAt DateTime?
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
@@ -519,4 +528,66 @@ model AuditLog {
 
   @@index([tenantId, createdAt])
   @@index([outletId, createdAt])
+}
+
+/// Pelanggan member: poin dari setiap transaksi, bisa ditukar sebagai pembayaran.
+model Member {
+  id         String    @id @default(uuid(7)) @db.Char(36)
+  tenantId   String    @db.Char(36)
+  name       String    @db.VarChar(120)
+  phone      String    @db.VarChar(20) // dinormalkan: hanya angka, diawali 0
+  email      String?   @db.VarChar(190)
+  birthday   DateTime? @db.Date
+  note       String?   @db.VarChar(255)
+  points     Int       @default(0)
+  totalSpent Int       @default(0)
+  visits     Int       @default(0)
+  lastVisit  DateTime?
+  deletedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  orders Order[]
+
+  @@unique([tenantId, phone])
+  @@index([tenantId, name])
+}
+
+/// Permintaan dari pelanggan lewat QR meja: pesanan, panggil pelayan, atau bukti bayar.
+model TableRequest {
+  id            String    @id @default(uuid(7)) @db.Char(36)
+  outletId      String    @db.Char(36)
+  tableId       String    @db.Char(36)
+  tableName     String    @db.VarChar(10)
+  type          String    @db.VarChar(10) // ORDER | CALL | PAYMENT
+  status        String    @default("NEW") @db.VarChar(10) // NEW | DONE | REJECTED
+  guestName     String?   @db.VarChar(60)
+  note          String?   @db.VarChar(255)
+  items         Json? // ORDER: [{productId, qty, note, options}]
+  total         Int? // ORDER: perkiraan total; PAYMENT: nominal yang dibayar
+  method        String?   @db.VarChar(10) // PAYMENT: QRIS | TRANSFER
+  imageUrl      String?   @db.VarChar(255) // PAYMENT: foto bukti bayar
+  orderId       String?   @db.Char(36) // pesanan yang dibuat / dibayar
+  handledById   String?   @db.Char(36)
+  handledByName String?   @db.VarChar(120)
+  handledAt     DateTime?
+  reason        String?   @db.VarChar(255) // alasan ditolak
+  createdAt     DateTime  @default(now())
+
+  @@index([outletId, status, createdAt])
+  @@index([tableId, createdAt])
+}
+
+/// Layar kedua menghadap pelanggan (monitor kedua atau tablet), tersambung lewat link berkode.
+model CustomerDisplay {
+  id          String    @id @default(uuid(7)) @db.Char(36)
+  outletId    String    @db.Char(36)
+  name        String    @db.VarChar(60)
+  token       String    @unique @db.VarChar(40)
+  createdById String    @db.Char(36)
+  lastSeenAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([outletId])
 }

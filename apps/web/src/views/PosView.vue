@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import Icon from '../components/Icon.vue';
 import OptionDialog from '../components/OptionDialog.vue';
 import PayDialog from '../components/PayDialog.vue';
 import ReceiptDialog from '../components/ReceiptDialog.vue';
 import Sheet from '../components/Sheet.vue';
 import { api } from '../lib/api';
-import { initials, rp, uuidv7 } from '../lib/format';
+import { initials, num, rp, uuidv7 } from '../lib/format';
 import type { DiningTable, Order, Product } from '../lib/types';
 import { useCatalog } from '../stores/catalog';
 import { useCart, type CartLine } from '../stores/cart';
@@ -21,6 +21,12 @@ import DiscountDialog from '../components/DiscountDialog.vue';
 import VoidDialog from '../components/VoidDialog.vue';
 import { usePosConfig } from '../stores/posConfig';
 import { useApproval } from '../stores/approval';
+import MemberPicker from '../components/MemberPicker.vue';
+import DisplaySheet from '../components/DisplaySheet.vue';
+import type { Member } from '../lib/types';
+import { displayId, displayName, displayError, pushDisplay } from '../lib/display';
+import { onDisplayConfirm } from '../lib/realtime';
+
 
 const catalog = useCatalog();
 const cart = useCart();
@@ -34,6 +40,64 @@ const voidFor = ref<OrderItem | null>(null);
 const bills = ref<Order[]>([]);
 const showBills = ref(false);
 const tableAsk = ref<{ table: DiningTable; orders: Order[] } | null>(null);
+const showMember = ref(false);
+const showDisplay = ref(false);
+const confirmedAt = ref(0); // pelanggan menekan "Pesanan sudah benar" di layar pelanggan
+
+async function pickMember(m: Member | null) {
+  showMember.value = false;
+  const mem = m ? { id: m.id, name: m.name, phone: m.phone, points: m.points } : null;
+  if (!cart.target) {
+    cart.newMember = mem;
+    return;
+  }
+  try {
+    cart.target = await api<Order>(`/orders/${cart.target.id}/member`, { body: { memberId: mem?.id ?? null } });
+  } catch (e) {
+    toast.err((e as Error).message);
+  }
+}
+
+// ===== Layar pelanggan: isi keranjang dikirim langsung saat berubah =====
+const payState = ref<Record<string, unknown> | null>(null);
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+function cartState() {
+  const t = cart.totals;
+  const old = (cart.target?.items ?? []).map((i) => ({ name: i.name, qty: i.qty, total: i.total, desc: i.modifiers.map((m) => m.name).join(' · '), old: true }));
+  const fresh = cart.lines.map((l) => ({ name: l.name, qty: l.qty, total: l.unit * l.qty, desc: l.desc, note: l.note }));
+  return {
+    phase: old.length || fresh.length ? 'cart' : 'idle',
+    items: [...old, ...fresh],
+    totals: { subtotal: t.subtotal, discount: t.discount, service: t.service, tax: t.tax, rounding: t.rounding, total: t.total, serviceRate: cart.rules.serviceRate, taxRate: cart.taxRate },
+    table: cart.target ? (cart.target.type === 'DINE_IN' ? cart.target.tableNo : null) : cart.orderType === 'DINE_IN' ? cart.tableNo || null : null,
+    type: cart.target?.type ?? cart.orderType,
+    member: cart.member ? { name: cart.member.name, points: cart.member.points } : null,
+  };
+}
+function sendDisplay() {
+  if (!displayId.value || !pos.cfg?.display) return;
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+  const base = cartState();
+  pushDisplay(payState.value && showPay.value ? { ...base, ...payState.value, phase: 'pay' } : base);
+}
+watch(() => [cart.lines, cart.target, cart.newMember, cart.orderType, cart.tableNo, cart.discount, displayId.value, pos.cfg?.display], sendDisplay, { deep: true });
+watch(() => cart.itemCount, () => (confirmedAt.value = 0));
+function onPayState(st: Record<string, unknown>) {
+  payState.value = st;
+  sendDisplay();
+}
+const offConfirm = onDisplayConfirm((m) => {
+  if (m.displayId !== displayId.value) return;
+  confirmedAt.value = m.at;
+  toast.ok('Pelanggan mengonfirmasi pesanan sudah benar');
+});
+onBeforeUnmount(() => {
+  offConfirm();
+  if (idleTimer) clearTimeout(idleTimer);
+});
 
 const cat = ref('all');
 const q = ref('');
@@ -282,7 +346,11 @@ async function submit(payments?: PayInput[]) {
         cart.target = o;
         cart.lines = [];
       }
-      if (payments) o = await api<Order>(`/orders/${o.id}/pay`, { body: { payments } });
+      if (payments) {
+        const paid = await approval.run('Kelebihan bayar', (a) => api<Order>(`/orders/${o.id}/pay`, { body: { payments, approval: a } }));
+        if (!paid) return;
+        o = paid;
+      }
       order = o;
     } else {
       const d = cart.discount;
@@ -295,6 +363,7 @@ async function submit(payments?: PayInput[]) {
             items,
             payments,
             discount: d ? { rate: d.rate || undefined, amount: d.rate ? undefined : d.amount, note: d.note } : undefined,
+            memberId: cart.newMember?.id,
             approval: a,
           },
         }),
@@ -306,6 +375,13 @@ async function submit(payments?: PayInput[]) {
     cartOpen.value = false;
     cart.clear();
     receipt.value = order;
+    if (displayId.value && pos.cfg?.display && order) {
+      const cash = order.payments?.find((p) => p.method === 'CASH');
+      const changeBack = (order.payments ?? []).reduce((a, p) => a + (p.change ?? 0), 0);
+      payState.value = null;
+      pushDisplay({ phase: order.status === 'PAID' ? 'done' : 'saved', total: order.total, change: changeBack, cash: !!cash, no: order.no.slice(-4), member: order.member ? { name: order.member.name, points: order.member.points } : null, pointsEarned: order.pointsEarned ?? 0 });
+      idleTimer = setTimeout(() => pushDisplay(cartState()), 10_000);
+    }
     catalog.load(); // perbarui "Terlaris hari ini" dan stok
     notif.refresh(); // pesanan "bayar nanti" langsung muncul di lonceng
     loadTables(); // status meja terisi
@@ -396,6 +472,17 @@ const nextLabel = computed(() => (cart.target ? `tagihan ${cart.target.no.slice(
           <button v-if="cart.target" class="btn" style="min-height: 40px" @click="cart.lines.length && !confirmDrop() ? null : cart.clear()"><Icon name="close" :size="16" />Lepas</button>
           <button v-else class="btn press" style="min-height: 40px" aria-label="Lihat tagihan yang belum dibayar" @click="openBillsSheet"><Icon name="orders" :size="16" />Tagihan terbuka</button>
           <button class="only-mobile icon-btn" aria-label="Tutup pesanan" style="align-items: center; justify-content: center" @click="cartOpen = false"><Icon name="close" /></button>
+        </div>
+        <div v-if="pos.cfg?.members || pos.cfg?.display" style="display: flex; gap: 6px; flex-wrap: wrap">
+          <button v-if="pos.cfg?.members" class="press member-btn" :class="{ on: !!cart.member }" :aria-label="cart.member ? 'Member ' + cart.member.name + ', ganti' : 'Pasang member'" @click="showMember = true">
+            <Icon name="members" :size="16" />
+            <template v-if="cart.member"><b>{{ cart.member.name.split(' ')[0] }}</b><span class="num" style="opacity: 0.8">· {{ num(cart.member.points) }} poin</span></template>
+            <template v-else>Member</template>
+          </button>
+          <button v-if="pos.cfg?.display" class="press member-btn" :class="{ on: !!displayId }" :title="displayError || undefined" @click="showDisplay = true">
+            <Icon name="device" :size="16" />{{ displayId ? displayName || 'Layar pelanggan' : 'Layar pelanggan' }}
+            <span v-if="displayId && confirmedAt" class="chip" style="background: var(--success); color: #fff; font-size: 11px; padding: 1px 6px">✓ dikonfirmasi</span>
+          </button>
         </div>
         <div v-if="!cart.target" role="radiogroup" aria-label="Jenis pesanan" style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; background: var(--surface-2); border-radius: 12px">
           <button v-for="t in (['DINE_IN', 'TAKE_AWAY'] as const)" :key="t" role="radio" :aria-checked="cart.orderType === t" :style="{ minHeight: '40px', borderRadius: '9px', border: 0, fontWeight: 600, background: cart.orderType === t ? 'var(--surface)' : 'transparent', color: cart.orderType === t ? 'var(--text)' : 'var(--muted)', boxShadow: cart.orderType === t ? '0 1px 3px rgba(0,0,0,.12)' : 'none' }" @click="cart.orderType = t">{{ t === 'DINE_IN' ? 'Dine-in' : 'Take away' }}</button>
@@ -512,7 +599,9 @@ const nextLabel = computed(() => (cart.target ? `tagihan ${cart.target.no.slice(
     </div>
   </Sheet>
   <OptionDialog v-if="optFor" :product="optFor" @close="optFor = null" @add="addFromDialog" />
-  <PayDialog v-if="showPay" :total="cart.totals.total" :busy="paying" :allow-save="!cart.target || cart.lines.length > 0" @close="showPay = false" @pay="submit" @save="submit()" />
+  <PayDialog v-if="showPay" :total="cart.totals.total" :busy="paying" :allow-save="!cart.target || cart.lines.length > 0" :member="cart.member" @close="showPay = false; payState = null; sendDisplay()" @pay="submit" @save="submit()" @state="onPayState" />
+  <MemberPicker v-if="showMember" :current="cart.member" @close="showMember = false" @pick="pickMember" />
+  <DisplaySheet v-if="showDisplay" @close="showDisplay = false; sendDisplay()" />
   <DiscountDialog v-if="showDisc" :subtotal="cart.totals.subtotal" :rate="cart.target ? cart.target.discountRate : cart.discount?.rate" :amount="cart.target ? cart.target.discount : cart.discount?.amount" :note="cart.target ? cart.target.discountNote : cart.discount?.note" :can-approve="!!pos.cfg?.canApprove" @close="showDisc = false" @save="applyDiscount" @remove="removeDiscount" />
   <VoidDialog v-if="voidFor" :item="voidFor" :can-approve="!!pos.cfg?.canApprove" @close="voidFor = null" @save="doVoid" />
   <Sheet v-if="showBills" title="Tagihan terbuka" subtitle="Pesanan yang belum dibayar" :width="520" :z="62" @close="showBills = false">
@@ -545,5 +634,7 @@ const nextLabel = computed(() => (cart.target ? `tagihan ${cart.target.no.slice(
 .sec-label .sec-count { margin-left: auto; font-size: 13px; font-weight: 700; color: var(--muted); }
 .tv { min-height: 40px; padding: 0 14px; border-radius: 9px; border: 0; background: transparent; color: var(--muted); font-weight: 700; font-size: 14px; display: inline-flex; align-items: center; gap: 6px; }
 .tv.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.member-btn { min-height: 38px; padding: 0 12px; border-radius: 999px; border: 1.5px dashed var(--border); background: var(--surface); display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--muted); max-width: 100%; }
+.member-btn.on { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text); }
 .cat-tile { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; flex: none; }
 </style>

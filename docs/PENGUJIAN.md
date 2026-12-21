@@ -219,6 +219,74 @@ Persiapan: `git fetch && git checkout claude/tahap2-kasir-operasional && git pul
 - [ ] Klik foto/kotak kamera di daftar menu › pilih foto JPG/PNG/WEBP › atur posisi › **Pakai foto ini** › foto langsung tersimpan tanpa membuka formulir, dan langsung tampil di Kasir
 - [ ] Mengganti/menghapus foto lewat formulir Ubah menu tetap berjalan
 
+**Pengujian Tahap 3** *(baru, branch `claude/project-thread-n453ew`)*
+
+Persiapan: `git fetch && git checkout claude/project-thread-n453ew && git pull`, lalu `npm install` dan `npm run db:setup` (menambah tabel member, permintaan dari meja, dan layar pelanggan; 3 member contoh; fitur Tahap 3 di paket). Data lama tidak dihapus. Untuk mencoba dari HP/tablet, buka alamat jaringan yang tampil saat `npm run dev` (mis. `http://192.168.x.x:5173`), HP harus di Wi-Fi yang sama.
+
+*Perbaikan dari catatan Tahap 2*
+- [ ] Pengaturan › Pajak & pembayaran › Info rekening transfer: angka dan tombol hapus (Backspace) berfungsi normal
+- [ ] Saklar **Wajib buka kas** langsung tersimpan begitu digeser (tanpa tombol Simpan). Muat ulang halaman, saklar tetap di posisinya
+- [ ] Dengan saklar aktif dan kas **belum dibuka** (tutup shift dulu di Kas & shift bila ada yang terbuka), kasir melihat "Kas belum dibuka" saat mau bayar; setelah buka kas, bisa bayar
+- [ ] Semua saklar metode bayar, pilihan pembulatan, dan pilihan kelebihan bayar juga tersimpan otomatis
+
+*Non-tunai lebih dari total* (Pengaturan › Pajak & pembayaran › Kelebihan bayar non-tunai)
+- [ ] Pilihan: **Kasir memilih**, **Selalu jadi tip**, **Selalu kembalikan tunai**, **Tidak boleh**; plus batas tanpa PIN (bawaan Rp 50.000, 0 = tanpa batas)
+- [ ] Kasir › Bayar › QRIS/Transfer/Kartu: tombol cepat **Dibulatkan Rp…**; nominal di atas total memunculkan kotak "Pelanggan membayar Rp… lebih" dengan pilihan **Simpan sebagai tip** / **Kembalikan tunai**
+- [ ] Mode **Tidak boleh**: nominal di atas total ditolak
+- [ ] Kelebihan di atas batas: kasir diminta PIN manajer (Sari 9999); pemilik/manajer tidak diminta
+- [ ] Struk: baris "Tip / lebih bayar" atau kembalian tunai
+- [ ] Kas & shift › laporan X/Z: kembalian tunai dari bayar non-tunai mengurangi kas seharusnya; daftar tip per metode
+- [ ] Laporan penjualan › Metode bayar: ringkasan "Kelebihan bayar non-tunai" (jadi tip vs dikembalikan)
+- [ ] Jejak aktivitas mencatat setiap kelebihan bayar
+
+*No. referensi lewat numpad*
+- [ ] Bayar non-tunai: ada dua kotak **Nominal** dan **No. referensi**; kotak yang aktif bertanda "NUMPAD MENGISI INI"
+- [ ] Ketuk kotak No. referensi, tekan angka di numpad: angka masuk ke referensi, nominal tidak berubah. Tombol ⌫ menghapus referensi
+- [ ] Tombol **ABC** membuka keyboard untuk huruf (mis. nama pengirim); Enter kembali ke numpad
+- [ ] Keyboard fisik: Tab berpindah kotak
+- [ ] Bila "Wajib isi no. referensi" aktif, kotak referensi otomatis aktif dan tombol bayar menunggu sampai diisi
+- [ ] No. referensi tampil di struk
+
+*Member & poin* (menu baru **Member**; kasir juga bisa)
+- [ ] Daftar member contoh: Andi Pratama (125 poin), Bunga, Citra. Cari nama/HP
+- [ ] Tambah member baru (nama + HP); nomor HP sama ditolak
+- [ ] Pemilik mengatur aturan poin: tiap Rp 10.000 dapat 1 poin, 1 poin = Rp 100, minimal tukar 10 poin
+- [ ] Kasir › tombol **Member** di keranjang › cari/pilih atau daftar cepat › nama member tampil di keranjang
+- [ ] Bayar lunas: struk menampilkan poin didapat dan sisa poin; poin member bertambah
+- [ ] Bayar dengan **Poin member** (muncul bila poin cukup): bisa digabung tunai/QRIS; di bawah minimal ditolak
+- [ ] Batalkan pesanan lunas ber-member: poin yang didapat ditarik, poin yang ditukar dikembalikan
+- [ ] Detail member: total belanja, kunjungan, riwayat pesanan, koreksi poin (pemilik/manajer, wajib alasan, tercatat di Jejak aktivitas)
+- [ ] Open bill: member bisa dipasang ke tagihan terbuka
+
+*Layar kedua untuk pelanggan* (Kasir › tombol **Layar pelanggan**)
+- [ ] **Buat layar** › **Buka di monitor kedua** (jendela baru, seret ke monitor pelanggan, tekan F11) atau **QR untuk tablet** (pindai dari tablet di Wi-Fi sama)
+- [ ] Layar pelanggan menampilkan nama outlet, jam, dan saat kosong: "Selamat datang"
+- [ ] Tambah/ubah item di kasir: layar langsung menampilkan isi pesanan, pajak, service, total
+- [ ] Pelanggan menekan **Pesanan sudah benar**: kasir melihat notifikasi dan tanda "✓ dikonfirmasi"
+- [ ] Saat bayar: layar menampilkan metode dan nominal; untuk QRIS menampilkan gambar QRIS besar
+- [ ] Setelah lunas: "Terima kasih" dengan kembalian/poin, lalu kembali ke layar sambutan
+- [ ] **Cabut** layar: layar pelanggan langsung terputus dan link lama tidak berlaku
+- [ ] Beberapa kasir bisa memakai layar masing-masing
+
+*Pesan dari meja (QR)* (menu baru **Pesan dari meja**)
+- [ ] Tab **QR meja & pengaturan**: QR per meja, pilih alamat jaringan, **Cetak semua QR**; **Ganti QR** membuat QR lama tidak berlaku
+- [ ] Pengaturan: aktif/nonaktif, saklar **Pesanan langsung ke dapur** (mati = kasir menerima dulu), izinkan panggil pelayan, izinkan kirim bukti bayar, teks sambutan
+- [ ] Pindai QR dari HP: halaman menu outlet (foto, kategori, cari, opsi seperti di kasir), tanpa login
+- [ ] Pilih menu › **Lihat pesanan** › isi nama (opsional) › **Kirim pesanan**: kasir menerima di tab **Masuk** dan di lonceng notifikasi
+- [ ] Kasir **Terima, kirim ke dapur**: pesanan masuk Dapur; bila meja sudah punya tagihan terbuka, item ditambahkan ke tagihan itu. **Tolak** wajib alasan dan alasannya tampil di HP pelanggan
+- [ ] Saklar **Pesanan langsung ke dapur** aktif: pesanan masuk dapur tanpa konfirmasi
+- [ ] HP pelanggan › **Pesanan & bayar**: status (menunggu, sedang dibuat, siap diantar, lunas) berubah langsung
+- [ ] **Panggil pelayan**, **Minta bill / bayar di kasir**, **Bayar tunai di meja** muncul di kasir; kirim beruntun ditahan sebentar (anti-iseng)
+- [ ] **Bayar QRIS / transfer**: HP menampilkan QRIS outlet atau info rekening dan nominal › foto bukti › **Kirim bukti bayar**
+- [ ] Kasir › **Cek bukti**: foto besar, isi no. referensi (opsional) › **Dana masuk, lunasi tagihan** (tagihan lunas, HP pelanggan berubah "Pembayaran diterima") atau **Tolak** dengan alasan
+- [ ] Tagihan lunas hilang dari HP setelah 30 menit atau setelah meja dikosongkan (tamu berikutnya tidak melihat pesanan tamu sebelumnya)
+- [ ] Akun Pelayan Joko juga bisa membuka Pesan dari meja; dapur tidak
+
+*Riset (tidak perlu diuji, untuk keputusan)*: lihat bagian 6 di bawah.
+
+*Catatan temuan Tahap 3*
+- 
+
 ## 5. Asumsi dari catatan uji
 
 - **Perangkat unik**: link aktivasi hanya bisa dipakai satu perangkat dan berlaku 24 jam. Perangkat yang sedang aktif tidak bisa "dipinjam" lewat link yang sama; untuk perangkat pengganti, buat link baru (yang lama otomatis dicabut). Pemilik yang masuk dengan email di perangkat baru juga mendaftarkan perangkat itu.
@@ -234,3 +302,27 @@ Persiapan: `git fetch && git checkout claude/tahap2-kasir-operasional && git pul
 - **Printer thermal & laci kas (Tahap 2)**: struk dicetak lewat dialog cetak browser ke printer thermal yang terpasang di komputer/tablet (pilih ukuran kertas 58/80 mm). Laci kas terbuka otomatis bila diatur di driver printer ("open cash drawer" saat mencetak). Cetak langsung tanpa dialog (ESC/POS lewat USB/Bluetooth) belum dibuat karena perlu diuji dengan printer fisik.
 - **Favorit** diganti **Signature**; menu yang dulu favorit otomatis menjadi Signature.
 - **Foto menu contoh** adalah ilustrasi buatan sendiri (bebas lisensi) di `apps/web/public/menu`, dibuat ulang dengan `node scripts/gen-menu-art.mjs`. Foto hanya dipasang ke menu bernama sama dengan menu contoh dan yang fotonya masih kosong; menu baru buatanmu tetap perlu diunggah fotonya sendiri.
+- **Kelebihan bayar non-tunai (Tahap 3)**: kelebihan hanya dicatat pada baris non-tunai terakhir. "Jadi tip" dicatat terpisah dari penjualan (total pesanan tetap). "Kembalikan tunai" mengambil uang dari laci, jadi mengurangi kas seharusnya di shift.
+- **Poin member (Tahap 3)**: poin dihitung dari total yang dibayar (setelah diskon/pajak), dibulatkan ke bawah; poin ditukar sebagai metode bayar "Poin member" dan tidak menghasilkan kembalian.
+- **Pesan dari meja (Tahap 3)**: harga di HP pelanggan adalah perkiraan; harga final dihitung server saat kasir menerima. Pesanan dari QR yang ditolak tidak memotong stok. Pelanggan tidak perlu akun; QR meja bisa diganti kapan saja bila disalahgunakan.
+- **Layar pelanggan (Tahap 3)**: setiap layar punya link rahasia sendiri, tanpa login, hanya menampilkan pesanan yang sedang dikerjakan kasir yang memakainya.
+
+## 6. Riset Tahap 3
+
+**OCR bukti bayar (baca no. referensi otomatis dari foto)**
+- Bisa dibuat. Dua jalan: (1) **Tesseract.js** jalan di browser/server, gratis, data tidak keluar, tapi akurasi turun untuk tangkapan layar yang miring, gelap, atau font aplikasi bank yang beragam; (2) layanan cloud (Google Cloud Vision, gratis 1.000 gambar per bulan lalu berbayar, atau model AI penglihatan) yang lebih akurat untuk tata letak beragam.
+- Usul: mulai dengan Tesseract di server + pola teks per bank/e-wallet (BCA, Mandiri, BRI, GoPay, OVO, DANA, ShopeePay) untuk mengambil nominal, waktu, dan no. referensi, lalu kasir tetap menekan "Dana masuk". OCR hanya membantu isi otomatis, **bukan bukti** bahwa dana masuk: foto bisa diedit. Kepastian dana masuk hanya dari mutasi rekening/notifikasi QRIS, atau QRIS dinamis di bawah.
+- Butuh dari kamu: 10-20 contoh tangkapan layar bukti bayar asli (nominal boleh kecil) untuk melatih pola dan mengukur akurasi.
+
+**QRIS dinamis (nominal otomatis + lunas otomatis)**
+- QRIS dinamis = QR dibuat per transaksi berisi nominal; setelah pelanggan bayar, penyedia mengirim notifikasi (webhook) ke sistem sehingga tagihan lunas sendiri, tanpa cek bukti.
+- Perlu kerja sama dengan PJP berizin BI: payment gateway (Midtrans, Xendit, DOKU, dll.) atau API bank (BRI, Mandiri, BCA). Umumnya perlu: badan usaha atau perorangan dengan KTP, NPWP, NIB/izin usaha, rekening atas nama usaha, verifikasi (KYC) beberapa hari kerja. Syarat persis berbeda per penyedia.
+- Biaya (MDR) ditanggung merchant, tidak boleh dibebankan ke pelanggan. Ketentuan BI per 1 Oktober 2026 (dari berita, cek ke penyedia): usaha mikro 0% sampai Rp 500.000 lalu 0,3%; usaha kecil/menengah/besar 0% sampai Rp 100.000 lalu 0,7% dari seluruh nilai transaksi. Payment gateway bisa menambah biaya sendiri.
+- Teknis di aplikasi ini: server butuh alamat publik (https) untuk menerima webhook, jadi perlu di-hosting (bukan hanya localhost). Alur: kasir/HP pelanggan minta QR → tampil di layar pelanggan atau HP → webhook "lunas" → pesanan otomatis lunas. Bisa dipasang di tahap hosting.
+- Butuh dari kamu: pilih penyedia (saran: mulai dari payment gateway karena satu integrasi mencakup QRIS, VA, e-wallet) dan daftar akun merchant.
+
+**Login sidik jari (fingerprint USB)**
+- Jalan standar untuk aplikasi web adalah **WebAuthn/passkey**: browser memakai sensor sidik jari yang dikenali sistem operasi (Windows Hello, Touch ID). Pembaca USB yang lolos sertifikasi Windows Hello bisa dipakai di Windows; data sidik jari tidak pernah dikirim ke server, hanya kunci kriptografi.
+- Pembaca murah untuk absensi (mis. ZKTeco, DigitalPersona) biasanya memakai SDK vendor sendiri; dari browser perlu program kecil di komputer kasir sebagai jembatan, dan template sidik jari perlu disimpan, sehingga lebih rumit dan berisiko.
+- Catatan: WebAuthn mengikat sidik jari ke satu perangkat; satu komputer kasir dipakai beberapa karyawan berarti tiap karyawan mendaftarkan jarinya di komputer itu (Windows Hello mendukung beberapa jari, tapi per akun Windows). Untuk banyak kasir bergantian di satu PC, SDK vendor + jembatan lokal lebih cocok.
+- Usul: tetap PIN sebagai dasar; tambah passkey/WebAuthn untuk pemilik & manajer dulu (cepat dibuat, aman). Untuk kasir bergantian, putuskan setelah kamu memilih alat (sebutkan merek/model pembaca yang mau dibeli).

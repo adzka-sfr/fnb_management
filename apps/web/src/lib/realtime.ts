@@ -7,7 +7,7 @@ import { tokens } from './api';
  * lalu layar yang peduli memuat ulang datanya. Kalau koneksi putus, layar tetap memuat ulang
  * berkala (polling) sebagai cadangan, jadi kasir tidak pernah tertinggal.
  */
-export type Topic = 'orders' | 'tables' | 'notif' | 'stock' | 'catalog' | 'ingredients' | 'kitchen-settings' | 'shift';
+export type Topic = 'orders' | 'tables' | 'notif' | 'stock' | 'catalog' | 'ingredients' | 'kitchen-settings' | 'shift' | 'members' | 'requests';
 
 export const live = ref(false);
 let socket: Socket | null = null;
@@ -31,6 +31,17 @@ export function connectRealtime() {
   socket.on('changed', (msg: { topic: Topic }) => {
     for (const fn of listeners.get(msg.topic) ?? []) fn();
   });
+  socket.on('display-confirm', (msg: DisplayConfirm) => {
+    for (const fn of confirmListeners) fn(msg);
+  });
+}
+
+export interface DisplayConfirm { displayId: string; name: string; at: number }
+const confirmListeners = new Set<(m: DisplayConfirm) => void>();
+/** Pelanggan menekan "Pesanan sudah benar" di layar pelanggan. */
+export function onDisplayConfirm(fn: (m: DisplayConfirm) => void) {
+  confirmListeners.add(fn);
+  return () => confirmListeners.delete(fn);
 }
 
 export function disconnectRealtime() {

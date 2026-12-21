@@ -44,7 +44,7 @@ export class ShiftsController {
     if (!shift) throw new NotFoundException('Shift tidak ditemukan');
     const until = shift.closedAt ?? new Date();
     const [payments, orders, cancelledAfter, activity] = await Promise.all([
-      this.prisma.payment.findMany({ where: { shiftId, order: { status: 'PAID' } }, select: { method: true, amount: true, received: true, change: true } }),
+      this.prisma.payment.findMany({ where: { shiftId, order: { status: 'PAID' } }, select: { method: true, amount: true, received: true, change: true, tip: true } }),
       this.prisma.order.findMany({
         where: { shiftId, status: 'PAID' },
         select: { subtotal: true, discount: true, service: true, tax: true, rounding: true, total: true, cashierId: true, cashier: { select: { name: true } }, items: { select: { qty: true } } },
@@ -52,7 +52,7 @@ export class ShiftsController {
       // pesanan yang dibayar di shift ini lalu dibatalkan (uangnya dikembalikan dari laci)
       this.prisma.order.findMany({ where: { shiftId, status: 'CANCELLED' }, select: { no: true, total: true, cancelReason: true, payments: { select: { method: true, amount: true } } } }),
       this.prisma.auditLog.findMany({
-        where: { outletId, createdAt: { gte: shift.openedAt, lte: until }, action: { in: ['order.cancel', 'item.void', 'order.discount', 'cash.out', 'cash.in'] } },
+        where: { outletId, createdAt: { gte: shift.openedAt, lte: until }, action: { in: ['order.cancel', 'item.void', 'order.discount', 'cash.out', 'cash.in', 'pay.overpay'] } },
         orderBy: { createdAt: 'asc' },
         select: { action: true, summary: true, userName: true, approvedByName: true, createdAt: true },
       }),
@@ -67,7 +67,16 @@ export class ShiftsController {
     const cashSales = byMethod.CASH?.amount ?? 0;
     const cashIn = shift.moves.filter((m) => m.type === 'IN').reduce((a, m) => a + m.amount, 0);
     const cashOut = shift.moves.filter((m) => m.type === 'OUT').reduce((a, m) => a + m.amount, 0);
-    const expectedCash = shift.openingCash + cashSales + cashIn - cashOut;
+    // kelebihan bayar non-tunai yang dikembalikan tunai mengurangi isi laci
+    const overpayChange = payments.filter((p) => p.method !== 'CASH').reduce((a, p) => a + p.change, 0);
+    const tips: Record<string, { method: string; label: string; count: number; amount: number }> = {};
+    for (const p of payments) {
+      if (!p.tip) continue;
+      const t = (tips[p.method] ??= { method: p.method, label: PAY_LABEL[p.method as PayMethod] ?? p.method, count: 0, amount: 0 });
+      t.count += 1;
+      t.amount += p.tip;
+    }
+    const expectedCash = shift.openingCash + cashSales + cashIn - cashOut - overpayChange;
     const perCashier = new Map<string, { name: string; count: number; total: number }>();
     for (const o of orders) {
       const c = perCashier.get(o.cashierId) ?? { name: o.cashier.name, count: 0, total: 0 };
@@ -98,12 +107,14 @@ export class ShiftsController {
         total: sum('total'),
       },
       byMethod: Object.values(byMethod).sort((a, b) => b.amount - a.amount),
+      tips: Object.values(tips),
       perCashier: [...perCashier.values()].sort((a, b) => b.total - a.total),
       cash: {
         opening: shift.openingCash,
         sales: cashSales,
         in: cashIn,
         out: cashOut,
+        overpayChange,
         expected: shift.closedAt ? (shift.expectedCash ?? expectedCash) : expectedCash,
         counted: shift.countedCash,
         difference: shift.countedCash === null ? null : shift.countedCash - (shift.expectedCash ?? expectedCash),

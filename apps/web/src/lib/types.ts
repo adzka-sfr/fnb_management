@@ -30,6 +30,7 @@ export interface Order {
   payments?: PaymentLine[]; createdAt: string; paidAt: string | null; cancelledAt: string | null; cancelReason: string | null; kitchenDoneAt: string | null; servedAt?: string | null; tableReleasedAt?: string | null;
   cashier: string; outlet: { name: string; address: string | null; phone: string | null; receiptFooter: string | null; code: string };
   payment: { method: string; received: number; change: number } | null; itemCount: number; items: OrderItem[];
+  member?: OrderMember | null; pointsEarned?: number; pointsUsed?: number; source?: 'POS' | 'TABLE';
 }
 export interface DiningTable {
   id: string;
@@ -56,13 +57,19 @@ export interface DiningTable {
 export interface FloorObject { id?: string; area: string; type: FloorObjectType; x: number; y: number; w: number; h: number; rotation: number; label: string | null }
 export type FloorObjectType = 'wall' | 'zone' | 'door' | 'window' | 'bar' | 'plant' | 'label' | 'toilet' | 'stairs';
 
-export type PayMethod = 'CASH' | 'QRIS' | 'DEBIT' | 'CREDIT' | 'TRANSFER' | 'OTHER';
-export interface PaymentLine { method: PayMethod; label: string; amount: number; received: number; change: number; ref: string | null }
-export interface PayInput { method: PayMethod; amount?: number; received?: number; ref?: string }
+export type PayMethod = 'CASH' | 'QRIS' | 'DEBIT' | 'CREDIT' | 'TRANSFER' | 'OTHER' | 'POINTS';
+export type BaseMethod = Exclude<PayMethod, 'POINTS'>;
+export interface PaymentLine { method: PayMethod; label: string; amount: number; received: number; change: number; tip?: number; ref: string | null }
+export interface PayInput { method: PayMethod; amount?: number; received?: number; ref?: string; overpay?: 'tip' | 'change' }
+export interface MemberSetting { earnPer: number; pointValue: number; minRedeem: number }
+export interface Member { id: string; name: string; phone: string; email: string | null; birthday: string | null; note: string | null; points: number; totalSpent: number; visits: number; lastVisit: string | null; createdAt: string }
+export interface OrderMember { id: string; name: string; phone: string; points: number }
 export interface Approval { pin?: string; password?: string }
 export interface PosConfig {
   taxRate: number; serviceRate: number; roundTo: number; roundMode: string; requireShift: boolean;
-  payments: { methods: Record<PayMethod, boolean>; transferInfo: string; qrisImage: string | null; requireRef: boolean; labels: Record<PayMethod, string> };
+  payments: { methods: Record<BaseMethod, boolean>; transferInfo: string; qrisImage: string | null; requireRef: boolean; overpay: 'ask' | 'tip' | 'change' | 'off'; overpayMax: number; labels: Record<PayMethod, string> };
+  members: MemberSetting | null;
+  display: boolean;
   shift: { id: string; openedAt: string; openedByName: string } | null;
   canApprove: boolean;
 }
@@ -72,7 +79,8 @@ export interface ShiftReport {
   sales: { orders: number; items: number; subtotal: number; discount: number; service: number; tax: number; rounding: number; total: number };
   byMethod: { method: string; label: string; count: number; amount: number }[];
   perCashier: { name: string; count: number; total: number }[];
-  cash: { opening: number; sales: number; in: number; out: number; expected: number; counted: number | null; difference: number | null };
+  cash: { opening: number; sales: number; in: number; out: number; overpayChange?: number; expected: number; counted: number | null; difference: number | null };
+  tips?: { method: string; label: string; count: number; amount: number }[];
   moves: { id: string; type: 'IN' | 'OUT'; amount: number; note: string; userName: string; createdAt: string }[];
   cancelled: { no: string; total: number; reason: string | null }[];
   activity: { action: string; summary: string; userName: string; approvedByName: string | null; createdAt: string }[];

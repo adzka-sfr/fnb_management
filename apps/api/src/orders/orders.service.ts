@@ -1,7 +1,8 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { RealtimeGateway } from '../realtime/realtime.gateway';
-import { SettingsService, PAY_LABEL, type PayMethod, type PaymentSetting } from '../settings/settings.service';
+import { SettingsService, PAY_LABEL, type PayMethod, type PaymentSetting, type MemberSetting } from '../settings/settings.service';
+import { AccessService } from '../access/access.service';
 import { calcTotals, type Discount } from '../common/pricing';
 import { ApprovalService, AuditService, type ApprovalInput } from '../control/approval.service';
 import { dayRange, localDate } from '../common/time';
@@ -23,12 +24,15 @@ export interface CreateOrderInput {
   payments?: PayInput[];
   discount?: DiscountInput;
   approval?: ApprovalInput;
+  memberId?: string | null;
+  source?: 'POS' | 'TABLE';
 }
 export interface PayInput {
   method: PayMethod;
-  amount?: number; // untuk non-tunai; tunai dihitung dari sisa tagihan
+  amount?: number; // untuk non-tunai: nominal yang dibayar pelanggan (boleh lebih dari sisa tagihan); tunai dihitung dari sisa
   received?: number; // khusus tunai
   ref?: string;
+  overpay?: 'tip' | 'change'; // kelebihan non-tunai: disimpan sebagai tip atau dikembalikan tunai
 }
 export interface DiscountInput {
   rate?: number;
@@ -42,6 +46,7 @@ const orderInclude = {
   items: { include: { modifiers: true }, orderBy: [{ batch: 'asc' }, { id: 'asc' }] },
   payments: true,
   cashier: { select: { name: true } },
+  member: { select: { id: true, name: true, phone: true, points: true } },
   outlet: { select: { name: true, address: true, phone: true, receiptFooter: true, code: true } },
 } satisfies Prisma.OrderInclude;
 
@@ -78,7 +83,11 @@ function present(o: OrderFull) {
     outlet: o.outlet,
     // ringkasan lama (satu baris) tetap dikirim untuk layar yang belum diperbarui
     payment: pays.length ? { method: pays.length > 1 ? 'MIXED' : pays[0].method, received: pays.reduce((a, p) => a + p.received, 0), change: cash?.change ?? 0 } : null,
-    payments: pays.map((p) => ({ method: p.method, label: PAY_LABEL[p.method as PayMethod] ?? p.method, amount: p.amount, received: p.received, change: p.change, ref: p.ref })),
+    payments: pays.map((p) => ({ method: p.method, label: PAY_LABEL[p.method as PayMethod] ?? p.method, amount: p.amount, received: p.received, change: p.change, tip: p.tip, ref: p.ref })),
+    member: o.member ? { id: o.member.id, name: o.member.name, phone: o.member.phone, points: o.member.points } : null,
+    pointsEarned: o.pointsEarned,
+    pointsUsed: o.pointsUsed,
+    source: o.source,
     lastBatch,
     itemCount: o.items.reduce((a, i) => a + i.qty, 0),
     items: o.items.filter((i) => i.qty > 0).map((i) => ({
@@ -105,18 +114,23 @@ export class OrdersService {
     private settings: SettingsService,
     private approval: ApprovalService,
     private audit: AuditService,
+    private access: AccessService,
   ) {}
 
   /** Pengaturan yang dibutuhkan layar kasir: pajak/service/pembulatan, metode bayar, dan shift kas yang terbuka. */
   async config(u: AuthUser) {
-    const [outlet, payments, shift] = await Promise.all([
+    const [outlet, payments, shift, members, features] = await Promise.all([
       this.prisma.outlet.findUniqueOrThrow({ where: { id: u.oid! }, select: { taxRate: true, serviceRate: true, roundTo: true, roundMode: true, requireShift: true } }),
       this.settings.getPayments(u.tid!),
       this.openShift(u.oid!),
+      this.settings.getMembers(u.tid!),
+      this.access.featuresFor(u.tid!, u.oid),
     ]);
     return {
       ...outlet,
       payments: { ...payments, labels: PAY_LABEL },
+      members: features.has('MEMBER') ? members : null,
+      display: features.has('CUSTOMER_DISPLAY'),
       shift: shift ? { id: shift.id, openedAt: shift.openedAt, openedByName: shift.openedByName } : null,
       canApprove: this.approval.canSelfApprove(u),
     };
@@ -128,40 +142,118 @@ export class OrdersService {
 
   /**
    * Ubah daftar pembayaran dari layar kasir menjadi baris Payment.
-   * Non-tunai dipakai sebesar nominalnya; tunai menutup sisa tagihan dan menghitung kembalian.
+   * Non-tunai dipakai sebesar nominalnya. Baris non-tunai terakhir boleh lebih dari sisa tagihan
+   * (pelanggan membulatkan ke atas): kelebihannya disimpan sebagai tip atau dikembalikan tunai dari laci,
+   * sesuai pengaturan pemilik. Tunai selalu menutup sisa tagihan dan menghitung kembalian.
+   * Poin member (POINTS) dipakai sebesar nilai rupiahnya.
    */
-  private settle(total: number, input: PayInput[], setting: PaymentSetting, u: AuthUser, shiftId: string | null) {
+  private async settle(
+    o: { total: number; memberId: string | null; no?: string },
+    input: PayInput[],
+    ctx: { setting: PaymentSetting; members: MemberSetting; memberOn: boolean },
+    u: AuthUser,
+    shiftId: string | null,
+    approval?: ApprovalInput,
+  ) {
+    const { setting, members } = ctx;
     if (!input.length) throw new BadRequestException('Pilih metode pembayaran');
     const rows: Prisma.PaymentCreateWithoutOrderInput[] = [];
-    let nonCash = 0;
     const cashLines = input.filter((p) => p.method === 'CASH');
     if (cashLines.length > 1) throw new BadRequestException('Tunai cukup satu baris');
-    for (const p of input) {
-      if (!setting.methods[p.method]) throw new BadRequestException(`Metode ${PAY_LABEL[p.method] ?? p.method} tidak aktif di outlet ini`);
-      if (p.method === 'CASH') continue;
-      const amount = Math.round(p.amount ?? 0);
-      if (amount <= 0) throw new BadRequestException(`Isi nominal ${PAY_LABEL[p.method]}`);
+    if (input.filter((p) => p.method === 'POINTS').length > 1) throw new BadRequestException('Poin member cukup satu baris');
+    const nonCash = input.filter((p) => p.method !== 'CASH');
+    let rest = o.total;
+    let pointsUsed = 0;
+    let overpay: { method: string; amount: number; as: 'tip' | 'change'; approver?: Awaited<ReturnType<ApprovalService['require']>> } | null = null;
+    for (const [i, p] of nonCash.entries()) {
+      const label = PAY_LABEL[p.method] ?? p.method;
+      if (p.method === 'POINTS') {
+        if (!ctx.memberOn) throw new BadRequestException('Fitur member belum aktif');
+        if (!o.memberId) throw new BadRequestException('Pilih member dulu sebelum menukar poin');
+      } else if (!setting.methods[p.method]) throw new BadRequestException(`Metode ${label} tidak aktif di outlet ini`);
+      const paid = Math.round(p.amount ?? 0);
+      if (paid <= 0) throw new BadRequestException(`Isi nominal ${label}`);
+      if (rest <= 0) throw new BadRequestException('Tagihan sudah lunas, hapus pembayaran yang berlebih');
       const ref = p.ref?.trim() || null;
-      if (setting.requireRef && NEEDS_REF.includes(p.method) && !ref) throw new BadRequestException(`Isi nomor referensi ${PAY_LABEL[p.method]}`);
-      nonCash += amount;
-      rows.push({ method: p.method, amount, received: amount, change: 0, ref, shiftId, userId: u.sub });
+      if (setting.requireRef && NEEDS_REF.includes(p.method) && !ref) throw new BadRequestException(`Isi nomor referensi ${label}`);
+      const applied = Math.min(paid, rest);
+      const excess = paid - applied;
+      let tip = 0;
+      let change = 0;
+      if (p.method === 'POINTS') {
+        if (excess > 0) throw new BadRequestException('Nilai poin melebihi sisa tagihan');
+        if (applied % members.pointValue !== 0) throw new BadRequestException(`Nilai tukar poin harus kelipatan Rp${members.pointValue.toLocaleString('id-ID')}`);
+        pointsUsed = applied / members.pointValue;
+        if (pointsUsed < members.minRedeem) throw new BadRequestException(`Poin minimal ditukar ${members.minRedeem}`);
+      }
+      if (excess > 0) {
+        if (i !== nonCash.length - 1 || cashLines.some((c) => (c.received ?? c.amount ?? 0) > 0)) {
+          throw new BadRequestException('Hanya pembayaran terakhir yang boleh melebihi tagihan');
+        }
+        if (setting.overpay === 'off') throw new BadRequestException(`Nominal ${label} melebihi sisa tagihan Rp${rest.toLocaleString('id-ID')}`);
+        const as = setting.overpay === 'ask' ? (p.overpay ?? 'tip') : setting.overpay;
+        const approver = setting.overpayMax > 0 && excess > setting.overpayMax
+          ? await this.approval.require(u, approval, `Kelebihan bayar ${label} Rp${excess.toLocaleString('id-ID')} (batas Rp${setting.overpayMax.toLocaleString('id-ID')})`)
+          : undefined;
+        if (as === 'tip') tip = excess;
+        else change = excess;
+        overpay = { method: p.method, amount: excess, as, approver };
+      }
+      rest -= applied;
+      rows.push({ method: p.method, amount: applied, received: paid, change, tip, ref: p.method === 'POINTS' ? `${pointsUsed} poin` : ref, shiftId, userId: u.sub });
     }
-    if (nonCash > total) throw new BadRequestException('Pembayaran non-tunai melebihi total tagihan');
-    const rest = total - nonCash;
     if (cashLines.length) {
       const received = Math.round(cashLines[0].received ?? cashLines[0].amount ?? 0);
       if (received < rest) throw new BadRequestException('Uang diterima kurang dari total');
-      if (rest > 0 || received > 0) rows.push({ method: 'CASH', amount: rest, received, change: received - rest, ref: null, shiftId, userId: u.sub });
+      if (rest > 0 || received > 0) rows.push({ method: 'CASH', amount: rest, received, change: received - rest, tip: 0, ref: null, shiftId, userId: u.sub });
     } else if (rest > 0) {
       throw new BadRequestException(`Pembayaran masih kurang Rp${rest.toLocaleString('id-ID')}`);
     }
-    return rows;
+    return { rows, pointsUsed, overpay };
   }
 
   private async paymentContext(u: AuthUser, requireShift: boolean) {
-    const [setting, shift] = await Promise.all([this.settings.getPayments(u.tid!), this.openShift(u.oid!)]);
+    const [setting, shift, members, features] = await Promise.all([
+      this.settings.getPayments(u.tid!),
+      this.openShift(u.oid!),
+      this.settings.getMembers(u.tid!),
+      this.access.featuresFor(u.tid!, u.oid),
+    ]);
     if (requireShift && !shift) throw new BadRequestException({ code: 'SHIFT_REQUIRED', message: 'Buka kas (shift) dulu sebelum menerima pembayaran' });
-    return { setting, shiftId: shift?.id ?? null };
+    return { setting, members, memberOn: features.has('MEMBER'), shiftId: shift?.id ?? null };
+  }
+
+  /**
+   * Setelah pesanan lunas: catat poin yang dipakai/didapat dan statistik member, plus jejak kelebihan bayar.
+   * Dijalankan di dalam transaksi yang sama dengan pembayaran.
+   */
+  private async afterPaid(
+    tx: Prisma.TransactionClient,
+    u: AuthUser,
+    order: { id: string; no: string; total: number; memberId: string | null },
+    settled: Awaited<ReturnType<OrdersService['settle']>>,
+    members: MemberSetting,
+  ) {
+    let earned = 0;
+    if (order.memberId) {
+      const spend = order.total - settled.pointsUsed * members.pointValue;
+      earned = members.earnPer > 0 ? Math.floor(Math.max(0, spend) / members.earnPer) : 0;
+      const r = await tx.member.updateMany({
+        where: { id: order.memberId, deletedAt: null, points: { gte: settled.pointsUsed } },
+        data: { points: { increment: earned - settled.pointsUsed }, totalSpent: { increment: order.total }, visits: { increment: 1 }, lastVisit: new Date() },
+      });
+      if (r.count !== 1) throw new BadRequestException('Poin member tidak cukup atau member sudah dihapus');
+      await tx.order.update({ where: { id: order.id }, data: { pointsEarned: earned, pointsUsed: settled.pointsUsed } });
+    }
+    if (settled.overpay) {
+      const op = settled.overpay;
+      const label = PAY_LABEL[op.method as PayMethod] ?? op.method;
+      await this.audit.log(u, 'pay.overpay', `Kelebihan ${label} Rp${op.amount.toLocaleString('id-ID')} pada ${order.no}: ${op.as === 'tip' ? 'disimpan sebagai tip' : 'dikembalikan tunai'}`, {
+        entity: 'order', entityId: order.id, approver: op.approver, tx,
+        detail: { method: op.method, amount: op.amount, as: op.as },
+      });
+    }
+    return earned;
   }
 
   private discountOf(d?: DiscountInput): Discount {
@@ -180,7 +272,7 @@ export class OrdersService {
   }
 
   /** Hitung ulang semua harga di server dari data menu; harga dari perangkat tidak dipercaya. */
-  private async buildItems(tenantId: string, items: ItemInput[]) {
+  async buildItems(tenantId: string, items: ItemInput[]) {
     if (!items.length) throw new BadRequestException('Pesanan masih kosong');
     const ids = [...new Set(items.map((i) => i.productId))];
     const products = await this.prisma.product.findMany({
@@ -242,9 +334,11 @@ export class OrdersService {
     const hasDiscount = !!(disc.rate || disc.amount);
     const approver = hasDiscount ? await this.approval.require(u, input.approval, 'Diskon') : undefined;
     const totals = calcTotals(lines, outlet, disc);
+    const memberId = input.memberId ? await this.checkMember(u, input.memberId) : null;
     const payIn = input.payments ?? (input.payment ? [{ method: 'CASH' as const, received: input.payment.received }] : null);
     const ctx = payIn ? await this.paymentContext(u, outlet.requireShift) : null;
-    const payRows = payIn ? this.settle(totals.total, payIn, ctx!.setting, u, ctx!.shiftId) : null;
+    const settled = payIn ? await this.settle({ total: totals.total, memberId }, payIn, ctx!, u, ctx!.shiftId, input.approval) : null;
+    const payRows = settled?.rows ?? null;
 
     for (let attempt = 0; attempt < 4; attempt++) {
       try {
@@ -266,6 +360,8 @@ export class OrdersService {
               discountNote: hasDiscount ? input.discount?.note?.trim().slice(0, 120) || null : null,
               shiftId: paid ? ctx!.shiftId : null,
               cashierId: u.sub,
+              memberId,
+              source: input.source ?? 'POS',
               paidAt: paid ? new Date() : null,
               items: {
                 create: lines.map((l) => ({
@@ -283,6 +379,7 @@ export class OrdersService {
             },
             include: orderInclude,
           });
+          if (settled) await this.afterPaid(tx, u, created, settled, ctx!.members);
           if (hasDiscount) {
             await this.audit.log(u, 'order.discount', `Diskon ${disc.rate ? disc.rate + '%' : 'Rp' + totals.discount.toLocaleString('id-ID')} pada ${no}`, {
               entity: 'order', entityId: created.id, approver, tx,
@@ -291,8 +388,8 @@ export class OrdersService {
           }
           return created;
         });
-        this.rt.emit(outlet.id, 'orders', 'tables', 'notif', ...(lines.some((l) => l.tracked) ? (['stock'] as const) : []));
-        return present(order);
+        this.rt.emit(outlet.id, 'orders', 'tables', 'notif', ...(lines.some((l) => l.tracked) ? (['stock'] as const) : []), ...(memberId ? (['members'] as const) : []));
+        return settled && memberId ? this.get(u, order.id) : present(order);
       } catch (e) {
         // nomor transaksi bentrok karena dua kasir bersamaan: coba nomor berikutnya
         if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && attempt < 3) {
@@ -336,18 +433,36 @@ export class OrdersService {
     return present(await this.load(u, id));
   }
 
-  async pay(u: AuthUser, id: string, input: PayInput[]) {
+  async pay(u: AuthUser, id: string, input: PayInput[], approval?: ApprovalInput) {
     const o = await this.load(u, id);
     if (o.status !== 'OPEN') throw new BadRequestException('Pesanan ini sudah lunas atau dibatalkan');
     const outlet = await this.prisma.outlet.findUniqueOrThrow({ where: { id: u.oid! }, select: { requireShift: true } });
-    const { setting, shiftId } = await this.paymentContext(u, outlet.requireShift);
-    const rows = this.settle(o.total, input, setting, u, shiftId);
+    const ctx = await this.paymentContext(u, outlet.requireShift);
+    const settled = await this.settle(o, input, ctx, u, ctx.shiftId, approval);
     await this.prisma.$transaction(async (tx) => {
-      const res = await tx.order.updateMany({ where: { id, status: 'OPEN', total: o.total }, data: { status: 'PAID', paidAt: new Date(), shiftId } });
+      const res = await tx.order.updateMany({ where: { id, status: 'OPEN', total: o.total }, data: { status: 'PAID', paidAt: new Date(), shiftId: ctx.shiftId } });
       if (res.count === 0) throw new BadRequestException('Pesanan ini baru saja diubah atau diproses di perangkat lain. Muat ulang lalu coba lagi.');
-      for (const r of rows) await tx.payment.create({ data: { ...r, orderId: id } });
+      for (const r of settled.rows) await tx.payment.create({ data: { ...r, orderId: id } });
+      await this.afterPaid(tx, u, o, settled, ctx.members);
     });
-    this.rt.emit(u.oid, 'orders', 'tables', 'notif');
+    this.rt.emit(u.oid, 'orders', 'tables', 'notif', ...(o.memberId ? (['members'] as const) : []));
+    return this.get(u, id);
+  }
+
+  /** Pastikan member milik usaha ini. */
+  private async checkMember(u: AuthUser, memberId: string) {
+    const m = await this.prisma.member.findFirst({ where: { id: memberId, tenantId: u.tid!, deletedAt: null }, select: { id: true } });
+    if (!m) throw new BadRequestException('Member tidak ditemukan');
+    return m.id;
+  }
+
+  /** Pasang/lepas member pada pesanan yang belum dibayar (open bill). */
+  async setMember(u: AuthUser, id: string, memberId: string | null) {
+    const o = await this.load(u, id);
+    if (o.status !== 'OPEN') throw new BadRequestException('Member hanya bisa diganti sebelum dibayar');
+    const mid = memberId ? await this.checkMember(u, memberId) : null;
+    await this.prisma.order.update({ where: { id }, data: { memberId: mid } });
+    this.rt.emit(u.oid, 'orders');
     return this.get(u, id);
   }
 
@@ -428,12 +543,19 @@ export class OrdersService {
       for (const [productId, qty] of per) {
         await tx.product.updateMany({ where: { id: productId, stock: { not: null } }, data: { stock: { increment: qty } } });
       }
+      // poin member dikembalikan: poin yang ditukar kembali, poin yang didapat ditarik
+      if (o.status === 'PAID' && o.memberId) {
+        await tx.member.update({
+          where: { id: o.memberId },
+          data: { points: { increment: o.pointsUsed - o.pointsEarned }, totalSpent: { decrement: o.total }, visits: { decrement: 1 } },
+        });
+      }
       await this.audit.log(u, 'order.cancel', `Batal ${o.status === 'PAID' ? 'pesanan lunas ' : ''}${o.no} (Rp${o.total.toLocaleString('id-ID')}): ${reason.trim()}`, {
         entity: 'order', entityId: id, approver, tx,
         detail: { status: o.status, total: o.total, reason: reason.trim(), payments: o.payments.map((p) => ({ method: p.method, amount: p.amount })) },
       });
     });
-    this.rt.emit(u.oid, 'orders', 'tables', 'notif', 'stock');
+    this.rt.emit(u.oid, 'orders', 'tables', 'notif', 'stock', ...(o.memberId ? (['members'] as const) : []));
     return this.get(u, id);
   }
 

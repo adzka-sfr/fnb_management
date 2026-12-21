@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { calcTotals } from '../lib/format';
-import type { Order } from '../lib/types';
+import type { Order, OrderMember } from '../lib/types';
 import { usePosConfig } from './posConfig';
 
 export interface CartLine {
@@ -27,6 +27,9 @@ export const useCart = defineStore('cart', () => {
   const discount = ref<CartDiscount | null>(null);
   /** Open bill: pesanan belum dibayar yang sedang dilanjutkan (item baru ditambahkan ke sini). */
   const target = ref<Order | null>(null);
+  /** Member untuk pesanan baru; untuk open bill, member ikut pesanan (target.member). */
+  const newMember = ref<OrderMember | null>(null);
+  const member = computed(() => (target.value ? (target.value.member ?? null) : newMember.value));
 
   const pos = usePosConfig();
   const rules = computed(() => ({
@@ -58,13 +61,15 @@ export const useCart = defineStore('cart', () => {
     tableNo.value = '';
     discount.value = null;
     target.value = null;
+    newMember.value = null;
   }
   function continueOrder(o: Order) {
     lines.value = [];
     discount.value = null;
+    newMember.value = null;
     target.value = o;
     orderType.value = o.type;
     tableNo.value = o.tableNo ?? '';
   }
-  return { lines, orderType, tableNo, discount, target, rules, taxRate, totals, itemCount, qtyOf, add, setQty, clear, continueOrder };
+  return { lines, orderType, tableNo, discount, target, newMember, member, rules, taxRate, totals, itemCount, qtyOf, add, setQty, clear, continueOrder };
 });

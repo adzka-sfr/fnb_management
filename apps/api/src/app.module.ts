@@ -16,6 +16,8 @@ import { RealtimeModule } from './realtime/realtime.gateway';
 import { InventoryModule } from './inventory/ingredients.controller';
 import { ControlModule } from './control/control.module';
 import { HealthController } from './health.controller';
+import { MembersModule } from './members/members.controller';
+import { DisplayModule } from './display/display.controller';
 import { UPLOAD_DIR } from './common/upload';
 
 // Hasil build frontend (apps/web/dist) disajikan oleh server yang sama, jadi cukup satu aplikasi Node di hosting.
@@ -38,6 +40,8 @@ const WEB_DIST = process.env.WEB_DIST ?? join(__dirname, '..', '..', 'web', 'dis
     OrdersModule,
     ReportsModule,
     InventoryModule,
+    MembersModule,
+    DisplayModule,
   ],
   controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: AppGuard }],
